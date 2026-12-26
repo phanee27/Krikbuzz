@@ -24,7 +24,16 @@ test('database-backed API matches the evaluator contract', async (t) => {
   const matches = await fetch(url + '/api/matches')
   assert.equal(matches.status, 200)
   assert.deepEqual(await matches.json(), {
-    matches: [{ id: 'demo', name: 'India vs Australia', status: 'scheduled', seq: 0, score: null }],
+    matches: [
+      {
+        id: 'demo',
+        name: 'India vs Australia',
+        status: 'scheduled',
+        seq: 0,
+        score: null,
+        nextOver: { innings: 1, over: 1 },
+      },
+    ],
   })
 
   const missing = await fetch(url + '/api/unknown')

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type SubmitEvent } from 'react'
+import { useEffect, useImperativeHandle, useRef, useState, type SubmitEvent, type Ref } from 'react'
 import type { User } from '../shared/auth.ts'
 
 type Mode = 'login' | 'signup' | 'profile'
@@ -23,9 +23,10 @@ async function auth(
   return result.user
 }
 
-export function Account() {
+type Props = { user: User | null; setUser: (user: User | null) => void; loginRef: Ref<() => void> }
+
+export function Account({ user, setUser, loginRef }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const [user, setUser] = useState<User | null>(null)
   const [mode, setMode] = useState<Mode>('login')
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
@@ -37,7 +38,9 @@ export function Account() {
       .then(setUser)
       .catch(() => setError('Couldn’t check your session.'))
       .finally(() => setBusy(false))
-  }, [])
+  }, [setUser])
+
+  useImperativeHandle(loginRef, () => () => open('login'))
 
   function open(next: Mode) {
     setMode(next)

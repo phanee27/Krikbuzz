@@ -11,7 +11,7 @@ const views = {
   matches: 'SELECT id, name, status, last_seq FROM matches ORDER BY id',
   balls: `SELECT match_id, seq, innings, over_no, ball_no, batter, bowler, outcome
           FROM balls ORDER BY delivered_at DESC`,
-  predictions: `SELECT match_id, innings, over_no, user_id, bucket, points
+  predictions: `SELECT match_id, innings, over_no, user_id, bucket, actual_runs, points, voided
                 FROM predictions ORDER BY innings DESC, over_no DESC`,
   chat: 'SELECT match_id, user_id, body, sent_at FROM chat ORDER BY id DESC',
 }

@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
+  ballsPerOver,
   deliveryFacts,
   type Ball,
   type Delivery,
@@ -8,9 +9,11 @@ import {
 } from '../shared/cricket.ts'
 import { drawOutcome, playBall } from './cricket.ts'
 import type { Database } from './db/database.ts'
+import { leaderboard, settleOver } from './predictions.ts'
+import type { LeaderboardEvent } from '../shared/predictions.ts'
 
 const intervalMs = 2500
-export type Publish = (event: LiveBall) => void
+export type Publish = (event: LiveBall | LeaderboardEvent) => void
 type MatchRow = { last_seq: number; score: Score | null; wait_ms: number }
 type StoredBall = Delivery & {
   matchId: string
@@ -62,9 +65,18 @@ export async function advance(db: Database, force = false, publish?: Publish) {
        WHERE id = 'demo'`,
       [seq, JSON.stringify(score), intervalMs],
     )
-    return { waitMs: intervalMs, ball: toBall(stored), score }
+    const event = toBall(stored)
+    const ended = score.finished || (event.legal && event.ball === ballsPerOver)
+    const scored = ended && (await settleOver(tx.query, score))
+    return { waitMs: intervalMs, ball: event, score, scored }
   })
   if (result.ball) publish?.({ ...result.ball, score: result.score })
+  if (result.scored && publish) {
+    const seq = result.ball.seq
+    void leaderboard(db)
+      .then((rows) => publish({ type: 'leaderboard', seq, leaderboard: rows }))
+      .catch((error) => console.error('Leaderboard update failed:', error.message))
+  }
   return result
 }
 

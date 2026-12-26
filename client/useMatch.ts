@@ -1,10 +1,30 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Ball, Score, Snapshot } from '../shared/cricket.ts'
+import type { Leader, LeaderboardEvent } from '../shared/predictions.ts'
 
 export function useMatch() {
   const [match, setMatch] = useState<Snapshot | null>(null)
   const [status, setStatus] = useState<'loading' | 'live' | 'offline'>('loading')
   const retry = useRef(() => {})
+  const [leaders, setLeaders] = useState<Leader[] | null>(null)
+  const [boardError, setBoardError] = useState(false)
+  const boardVersion = useRef(0)
+  async function refreshBoard() {
+    const request = ++boardVersion.current
+    try {
+      const res = await fetch('/api/matches/demo/leaderboard', {
+        signal: AbortSignal.timeout(6000),
+      })
+      if (!res.ok) throw Error()
+      const data = await res.json()
+      if (request === boardVersion.current) {
+        setLeaders(data.leaderboard)
+        setBoardError(false)
+      }
+    } catch {
+      if (request === boardVersion.current) setBoardError(true)
+    }
+  }
 
   useEffect(() => {
     let stopped = false
@@ -14,6 +34,7 @@ export function useMatch() {
     let cursor: number | undefined
     let connecting = false
     let pending: Ball[] = []
+    let lastRanking = 0
 
     function reconnect() {
       if (stopped) return
@@ -52,11 +73,21 @@ export function useMatch() {
         ws.onopen = () => {
           if (stopped) return
           setStatus('live')
+          void refreshBoard()
           watchdog()
         }
         ws.onmessage = ({ data }) => {
           if (stopped || cursor === undefined) return
-          const event: Ball & { score?: Score } = JSON.parse(data)
+          const event: (Ball & { score?: Score }) | LeaderboardEvent = JSON.parse(data)
+          if (event.type === 'leaderboard') {
+            if (event.seq > lastRanking) {
+              lastRanking = event.seq
+              boardVersion.current++
+              setLeaders(event.leaderboard)
+              setBoardError(false)
+            }
+            return
+          }
           if (event.type !== 'ball' || event.seq <= cursor) return
           if (event.seq !== cursor + 1) return ws.close()
           delay = 500
@@ -80,6 +111,7 @@ export function useMatch() {
           socket = undefined
           if (event.code === 1008) {
             cursor = undefined
+            lastRanking = 0
             pending = []
           }
           reconnect()
@@ -108,5 +140,5 @@ export function useMatch() {
     }
   }, [])
 
-  return { match, status, retry: () => retry.current() }
+  return { match, status, retry: () => retry.current(), leaders, boardError, refreshBoard }
 }

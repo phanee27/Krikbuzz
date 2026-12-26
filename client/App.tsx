@@ -3,10 +3,19 @@ import { Scoreboard } from './Scoreboard.tsx'
 import { Feed, Scorecard } from './MatchPanels.tsx'
 import { useMatch } from './useMatch.ts'
 import { RefreshCw } from 'lucide-react'
+import { useRef, useState } from 'react'
+import type { User } from '../shared/auth.ts'
+import { nextOver } from '../shared/predictions.ts'
+import { PredictionCard, Rankings, usePicks } from './Predictions.tsx'
+import './predictions.css'
 
 export function App() {
-  const { match, status, retry } = useMatch()
+  const { match, status, retry, leaders, boardError, refreshBoard } = useMatch()
+  const [user, setUser] = useState<User | null>(null)
+  const loginRef = useRef<() => void>(null)
   const score = match?.score
+  const target = nextOver(score ?? null)
+  const history = usePicks(user, score ?? null, status === 'live')
   return (
     <>
       <header className="bg-navy text-white">
@@ -17,7 +26,7 @@ export function App() {
               Krikbuzz <span className="text-lime">Live</span>
             </span>
           </div>
-          <Account />
+          <Account user={user} setUser={setUser} loginRef={loginRef} />
         </div>
       </header>
       <main className="container-width">
@@ -33,8 +42,26 @@ export function App() {
         {match && score ? (
           <>
             <Scoreboard score={score} last={match.balls.at(-1)} connected={status === 'live'} />
+            <PredictionCard
+              key={target.innings + '-' + target.over}
+              target={target}
+              user={user}
+              history={history}
+              connected={status === 'live'}
+              onLogin={() => loginRef.current?.()}
+            />
             <div className="panels">
-              <Scorecard score={score} />
+              <div className="score-column">
+                <Scorecard score={score} />
+                <Rankings
+                  key={user?.id}
+                  user={user}
+                  history={history}
+                  leaders={leaders}
+                  failed={boardError}
+                  retry={refreshBoard}
+                />
+              </div>
               <Feed balls={match.balls} innings={score.innings} key={score.innings} />
             </div>
             {score.lastResult && (

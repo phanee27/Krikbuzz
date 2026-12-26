@@ -70,8 +70,25 @@ in a single transaction. The next delivery time is stored on the same row. A con
 checks that deadline under the lock, while a manual admin request can bypass the wait.
 If either write fails, both roll back. This saves space compared with copying
 the full scorecard into each delivery. Reconstructing an earlier score requires replaying deliveries.
-The database enforces uniqueness. The application still needs to enforce timing rules such as locking
-predictions when an over starts.
+The database enforces uniqueness. The prediction transaction shares the simulator's match lock.
+
+## Prediction timing and scoring
+
+The server reads the score with `SELECT ... FOR UPDATE` and computes the eligible over
+while it holds that lock. If the simulator writes the first ball first, the eligible over
+has already advanced. If the prediction wins the lock, it is saved before that ball.
+The primary key prevents two picks from the same fan even under simultaneous requests.
+During over 20, the open target is over 1 of the next innings. If an innings finishes
+sooner, the target changes on the final delivery.
+
+At the sixth legal delivery or the end of an innings, the delivery transaction also sets
+the actual runs and points on pending picks. A future pick in an innings that ends early
+becomes void. The update excludes already scored rows, including zero-point results.
+If scoring fails the entire delivery rolls back. After commit, the server broadcasts
+the ball immediately and queries the top 100 once for a separate `leaderboard` event.
+This event does not advance the delivery cursor. Reconnecting clients fetch the current
+standings and, when signed in, their own history. Public results exclude email addresses
+and individual picks.
 
 ## Reconnection and delivery order
 

@@ -56,6 +56,10 @@ CREATE TABLE IF NOT EXISTS predictions (
   PRIMARY KEY (match_id, innings, over_no, user_id)
 );
 
+ALTER TABLE predictions ADD COLUMN IF NOT EXISTS actual_runs integer;
+ALTER TABLE predictions ADD COLUMN IF NOT EXISTS voided boolean NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS fan_predictions ON predictions (match_id, user_id, innings, over_no);
+
 CREATE TABLE IF NOT EXISTS chat (
   id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   match_id text NOT NULL REFERENCES matches(id),

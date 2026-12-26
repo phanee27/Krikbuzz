@@ -1,7 +1,7 @@
 import type { Server } from 'node:http'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { WebSocket, WebSocketServer } from 'ws'
-import type { LiveBall } from '../shared/cricket.ts'
+import type { Publish } from './simulator.ts'
 import type { Database } from './db/database.ts'
 import { parseSince } from './matches.ts'
 import { readBalls } from './simulator.ts'
@@ -109,8 +109,15 @@ export function createHub(db: Database) {
         wss.handleUpgrade(request, socket, head, (ws) => subscribe(ws, cursor))
       })
     },
-    publish(event: LiveBall) {
+    publish(event: Parameters<Publish>[0]) {
       const message = JSON.stringify(event)
+      if (event.type === 'leaderboard') {
+        // Rankings are a separate stream and never advance the delivery cursor.
+        for (const socket of wss.clients) {
+          if (socket.readyState === WebSocket.OPEN) socket.send(message)
+        }
+        return
+      }
       for (const receive of listeners) receive(event.seq, message)
     },
     close() {

@@ -99,6 +99,25 @@ open Chrome DevTools → Network → WS and select the request to `/ws?matchId=d
 Its Messages tab shows one JSON event per delivery. The development server also opens a
 separate Vite hot-reload socket.
 
+## Step 6 · Predictions and leaderboard
+
+Log in and choose a runs range under the scoreboard. **Lock pick** saves one prediction
+for the displayed team and over. **My picks** shows your last 20 predictions, actual runs,
+and points. Guests can follow the public leaderboard. The top 100 players are ranked by
+total points across the looping demo, with equal totals sharing a rank.
+
+- An exact range earns 10 points, an adjacent range earns 3 and the opposite extreme earns 0.
+- The first delivery locks the over, including a wide or no-ball. All extras count.
+- A chase or all-out finish settles a shortened over using the runs actually scored.
+  A future over that never starts is void and excluded from totals.
+
+Read `nextOver` from `GET /api/matches` for the active innings and over numbers.
+Send them to `POST /api/matches/demo/predictions` with a bearer token and JSON such as
+`{"innings":1,"over":2,"bucket":"6-10"}`. The accepted ranges are `0-5`, `6-10` and `11+`.
+Late and duplicate submissions return 409. Use `GET /api/matches/demo/predictions` with the
+same authentication for personal history or `GET /api/matches/demo/leaderboard` for rankings.
+Run `npm run db -- predictions` to view the local records.
+
 ## Verify changes
 
 - `npm test` checks scoring rules, the API contract, permissions, rollback, restart and ordered history in isolated databases.
@@ -107,14 +126,16 @@ separate Vite hot-reload socket.
 - For browser tests that create a temporary account, start a separate server with
   `DATABASE_URL='' PGLITE_DIR='memory://' PORT=37172 npm run dev`. In another terminal, run
   `TEST_AUTH=1 TEST_URL=http://127.0.0.1:37172 npm run test:browser`. Stop the test server with Control+C.
+- Include `TEST_PICKS=1` alongside `TEST_AUTH=1` to verify a saved prediction and a live
+  leaderboard update in a separate browser session. Use a fresh test server for this check.
 - `npm run build` type-checks the project and creates the production frontend.
 - `npm start` serves that build. Stop the development server first if using the same port.
 
 ## Feature status
 
 The match centre supports accounts, the simulator, a live scoreboard, scorecards, delivery
-history and single-server WebSocket replay. Admin controls are available through the API.
-Prediction scoring, chat, AI and multi-server broadcasting are pending.
+history, single-server WebSocket replay, prediction scoring and live rankings. Admin controls
+are available through the API. Chat, AI and multi-server broadcasting are pending.
 
 ## AI usage log
 
@@ -123,3 +144,4 @@ Prediction scoring, chat, AI and multi-server broadcasting are pending.
 - Step 3. Codex assisted with authentication, account forms, session handling, role checks and tests.
 - Step 4. Codex assisted with scoring, automatic deliveries, match history, access checks and replay tests.
 - Step 5. Codex assisted with WebSocket broadcasts, reconnect handling, responsive scorecards and load tests.
+- Step 6. Codex assisted with prediction locking, scoring, leaderboard updates and multi-browser tests.

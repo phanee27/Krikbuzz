@@ -70,6 +70,53 @@ try {
     await passwordField.fill(password)
     await dialog.getByRole('button', { name: 'Create account' }).click()
     await account.waitFor()
+    if (process.env.TEST_PICKS === '1') {
+      const guest = await browser.newPage({ viewport: { width: 1280, height: 1020 } })
+      try {
+        await guest.goto(url)
+        await guest.getByRole('heading', { name: 'Leaderboard' }).waitFor()
+        await guest.getByRole('button', { name: 'Log in to play' }).click()
+        await guest.getByRole('heading', { name: 'Welcome back' }).waitFor()
+        await guest.keyboard.press('Escape')
+        await page.getByRole('button', { name: '6–10 runs' }).click()
+        await page.getByRole('button', { name: 'Lock pick' }).click()
+        await page.getByText('Pick locked').waitFor()
+        await page.reload()
+        await page.getByRole('button', { name: 'My picks' }).click()
+        await page.getByText('Pending').waitFor()
+        if (process.env.SCREENSHOT_DIR) {
+          await page.screenshot({
+            path: process.env.SCREENSHOT_DIR + '/pick-locked.png',
+            fullPage: true,
+          })
+        }
+        await guest
+          .locator('.standings li')
+          .filter({ hasText: 'Test Fan' })
+          .waitFor({ timeout: 55000 })
+        await page.getByText('Pending').waitFor({ state: 'detached' })
+        const reward = await page.locator('.rankings tbody td:last-child').first().textContent()
+        assert.match(reward ?? '', /^\+(3|10)$/)
+        await page.getByRole('button', { name: 'Leaderboard' }).click()
+        await page.locator('.standings .mine').waitFor()
+        if (process.env.SCREENSHOT_DIR) {
+          await page.screenshot({
+            path: process.env.SCREENSHOT_DIR + '/pick-mobile.png',
+            fullPage: true,
+          })
+          await guest.screenshot({
+            path: process.env.SCREENSHOT_DIR + '/pick-desktop.png',
+            fullPage: true,
+          })
+        }
+        console.log(
+          'A second browser received the live ranking. The saved pick survived reload and scored',
+          reward,
+        )
+      } finally {
+        await guest.close()
+      }
+    }
     await page.reload()
     await account.click()
     await dialog.getByText(email).waitFor()

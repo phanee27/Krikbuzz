@@ -3,6 +3,8 @@ import { Router } from 'express'
 import { HttpError, requireAdmin } from './auth.ts'
 import { advance, readBalls, type Publish } from './simulator.ts'
 import type { Database } from './db/database.ts'
+import { predictionRoutes } from './predictions.ts'
+import { nextOver } from '../shared/predictions.ts'
 
 export function parseSince(value: unknown) {
   if (value === undefined) return 0
@@ -35,11 +37,13 @@ export function matchRoutes(db: Database, publish?: Publish) {
     next()
   })
 
+  router.use('/demo', predictionRoutes(db))
+
   router.get('/', async (_req, res) => {
     const matches = await db.query(
       'SELECT id, name, status, last_seq AS seq, score FROM matches ORDER BY id',
     )
-    res.json({ matches })
+    res.json({ matches: matches.map((match) => ({ ...match, nextOver: nextOver(match.score) })) })
   })
 
   router.get('/demo/snapshot', async (_req, res) => {
