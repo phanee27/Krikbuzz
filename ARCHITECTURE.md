@@ -90,6 +90,12 @@ This event does not advance the delivery cursor. Reconnecting clients fetch the 
 standings and, when signed in, their own history. Public results exclude email addresses
 and individual picks.
 
+An optional event shares the run prediction's row, cutoff and transaction. At settlement,
+`eventsInOver` derives the observed events from the ordered deliveries in `score.thisOver`.
+Repeated occurrences count as one hit. A no-ball makes a free hit due until the next legal
+delivery. If the chase ends on the no-ball, only the no-ball occurred. Event hits are
+stored separately from the points used in the leaderboard.
+
 ## Reconnection and delivery order
 
 1. The browser loads a scorecard and recent history through sequence N, then opens

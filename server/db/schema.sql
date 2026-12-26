@@ -58,6 +58,9 @@ CREATE TABLE IF NOT EXISTS predictions (
 
 ALTER TABLE predictions ADD COLUMN IF NOT EXISTS actual_runs integer;
 ALTER TABLE predictions ADD COLUMN IF NOT EXISTS voided boolean NOT NULL DEFAULT false;
+ALTER TABLE predictions ADD COLUMN IF NOT EXISTS event_pick text
+  CHECK (event_pick IN ('wide', 'no-ball', 'free-hit', 'wicket', 'four', 'six'));
+ALTER TABLE predictions ADD COLUMN IF NOT EXISTS event_hit boolean;
 CREATE INDEX IF NOT EXISTS fan_predictions ON predictions (match_id, user_id, innings, over_no);
 
 CREATE TABLE IF NOT EXISTS chat (

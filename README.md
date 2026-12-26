@@ -106,6 +106,11 @@ for the displayed team and over. **My picks** shows your last 20 predictions, ac
 and points. Guests can follow the public leaderboard. The top 100 players are ranked by
 total points across the looping demo, with equal totals sharing a rank.
 
+You can also pick one event to happen at least once in the same over. Choose **Wide**,
+**No-ball**, **Free hit**, **Wicket**, **Four** or **Six**. Tap the selected event again to
+clear it. Both selections lock together. **My picks** shows the event result separately
+from the runs score. Only the runs range earns leaderboard points.
+
 - An exact range earns 10 points, an adjacent range earns 3 and the opposite extreme earns 0.
 - The first delivery locks the over, including a wide or no-ball. All extras count.
 - A chase or all-out finish settles a shortened over using the runs actually scored.
@@ -116,6 +121,8 @@ Send them to `POST /api/matches/demo/predictions` with a bearer token and JSON s
 `{"innings":1,"over":2,"bucket":"6-10"}`. The accepted ranges are `0-5`, `6-10` and `11+`.
 Late and duplicate submissions return 409. Use `GET /api/matches/demo/predictions` with the
 same authentication for personal history or `GET /api/matches/demo/leaderboard` for rankings.
+The optional JSON field `event` accepts `wide`, `no-ball`, `free-hit`, `wicket`, `four` or `six`.
+The returned `eventHit` is true for a hit, false for a miss and null for a pending, void or omitted event.
 Run `npm run db -- predictions` to view the local records.
 
 ## Verify changes
@@ -145,3 +152,4 @@ are available through the API. Chat, AI and multi-server broadcasting are pendin
 - Step 4. Codex assisted with scoring, automatic deliveries, match history, access checks and replay tests.
 - Step 5. Codex assisted with WebSocket broadcasts, reconnect handling, responsive scorecards and load tests.
 - Step 6. Codex assisted with prediction locking, scoring, leaderboard updates and multi-browser tests.
+- Step 6 extension. Codex added optional event picks, settlement and tests for free hits and no-balls.

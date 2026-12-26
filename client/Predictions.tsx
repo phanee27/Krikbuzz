@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react'
-import { Check, ChevronDown, History, LockKeyhole, Target, Trophy } from 'lucide-react'
+import { Check, ChevronDown, History, LockKeyhole, Target, Trophy, Zap } from 'lucide-react'
 import type { User } from '../shared/auth.ts'
 import { ballsPerOver, type Score } from '../shared/cricket.ts'
 import {
   buckets,
+  eventLabels,
+  eventOptions,
+  type EventPick,
   type Bucket,
   type Leader,
   type Over,
@@ -63,6 +66,7 @@ type Controls = {
 
 export function PredictionCard({ target, user, connected, onLogin, history }: Controls) {
   const [choice, setChoice] = useState<Bucket>()
+  const [event, setEvent] = useState<EventPick | null>(null)
   const [saved, setSaved] = useState<{ owner: string; pick: Prediction }>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -72,6 +76,7 @@ export function PredictionCard({ target, user, connected, onLogin, history }: Co
   useEffect(() => {
     if (!user) {
       setChoice(undefined)
+      setEvent(null)
       setSaved(undefined)
       setError('')
     }
@@ -87,7 +92,7 @@ export function PredictionCard({ target, user, connected, onLogin, history }: Co
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Krikbuzz': 'web' },
-        body: JSON.stringify({ ...target, bucket: choice }),
+        body: JSON.stringify({ ...target, bucket: choice, event }),
         signal: AbortSignal.timeout(6000),
       })
       const result = await response.json()
@@ -116,36 +121,60 @@ export function PredictionCard({ target, user, connected, onLogin, history }: Co
           <p>Exact range +10 pts · Adjacent +3 pts</p>
         </div>
       </div>
-      <div className="pick-controls">
-        <div role="group" aria-label="Select runs for the next over" className="ranges">
-          {buckets.map((bucket) => {
-            const selected = (locked?.bucket ?? choice) === bucket
-            return (
-              <button
-                key={bucket}
-                aria-pressed={selected}
-                disabled={!canPick}
-                onClick={() => {
-                  setChoice(bucket)
-                  setError('')
-                }}
-              >
-                {selected && <Check size={15} />} {bucket.replace('-', '–')}
-                <span className="sr-only"> runs</span>
-              </button>
-            )
-          })}
-        </div>
-        {locked ? (
-          <div className="locked" role="status">
-            <LockKeyhole size={15} /> Pick locked
-          </div>
-        ) : (
-          <button className="lock-pick" onClick={submit} disabled={!canPick || (!!user && !choice)}>
-            {!connected ? 'Offline' : busy ? 'Saving…' : user ? 'Lock pick' : 'Log in to play'}
-          </button>
-        )}
+      <div role="group" aria-label="Select runs for the next over" className="ranges">
+        {buckets.map((bucket) => {
+          const selected = (locked?.bucket ?? choice) === bucket
+          return (
+            <button
+              key={bucket}
+              aria-pressed={selected}
+              disabled={!canPick}
+              onClick={() => {
+                setChoice(bucket)
+                setError('')
+              }}
+            >
+              {selected && <Check size={15} />} {bucket.replace('-', '–')}
+              <span className="sr-only"> runs</span>
+            </button>
+          )
+        })}
       </div>
+      <div className="pick-prompt event-prompt">
+        <Zap size={22} aria-hidden="true" />
+        <div>
+          <h3>
+            Predict an event <span>· Optional</span>
+          </h3>
+          <p>Pick one to happen at least once. No points.</p>
+        </div>
+      </div>
+      <div role="group" aria-label="Optional event in the predicted over" className="event-options">
+        {eventOptions.map((option) => {
+          const selected = (locked ? locked.event : event) === option
+          return (
+            <button
+              type="button"
+              key={option}
+              aria-pressed={selected}
+              disabled={!canPick}
+              onClick={() => setEvent(selected ? null : option)}
+            >
+              {selected && <Check size={14} aria-hidden="true" />}
+              {eventLabels[option]}
+            </button>
+          )
+        })}
+      </div>
+      {locked ? (
+        <div className="locked" role="status">
+          <LockKeyhole size={15} /> Pick locked
+        </div>
+      ) : (
+        <button className="lock-pick" onClick={submit} disabled={!canPick || (!!user && !choice)}>
+          {!connected ? 'Offline' : busy ? 'Saving…' : user ? 'Lock pick' : 'Log in to play'}
+        </button>
+      )}
       {error && !locked && (
         <p role="alert" className="pick-error">
           {error}
@@ -158,6 +187,22 @@ export function PredictionCard({ target, user, connected, onLogin, history }: Co
         </p>
       )}
     </section>
+  )
+}
+
+function EventResult({ pick }: { pick: Prediction }) {
+  if (!pick.event) return null
+  const result = pick.voided
+    ? 'Void'
+    : pick.eventHit === null
+      ? 'Waiting'
+      : pick.eventHit
+        ? 'Hit'
+        : 'Miss'
+  return (
+    <span className="event-result" data-result={result}>
+      {eventLabels[pick.event]} · {result}
+    </span>
   )
 }
 
@@ -213,6 +258,7 @@ export function Rankings({ user, leaders, failed, retry, history }: RankingProps
                   <th scope="row">
                     {team(p.innings)} · {p.over}
                     <small>Game {Math.ceil(p.innings / 2)}</small>
+                    <EventResult pick={p} />
                   </th>
                   <td>{p.bucket}</td>
                   <td>{p.actualRuns ?? '–'}</td>
@@ -228,6 +274,7 @@ export function Rankings({ user, leaders, failed, retry, history }: RankingProps
             <div className="last-pick" role="status">
               <span>
                 Last pick · {team(latest.innings)}, over {latest.over}
+                <EventResult pick={latest} />
               </span>
               <b>{latest.voided ? 'Over not played' : '+' + latest.points + ' pts'}</b>
             </div>

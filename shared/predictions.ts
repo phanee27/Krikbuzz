@@ -1,10 +1,46 @@
-import { oversPerInnings, type Score } from './cricket.ts'
+import { oversPerInnings, type Score, type Outcome } from './cricket.ts'
 
 export const buckets = ['0-5', '6-10', '11+'] as const
 export type Bucket = (typeof buckets)[number]
+export const eventLabels = {
+  wide: 'Wide',
+  'no-ball': 'No-ball',
+  'free-hit': 'Free hit',
+  wicket: 'Wicket',
+  four: 'Four',
+  six: 'Six',
+} as const
+export type EventPick = keyof typeof eventLabels
+export const eventOptions = Object.keys(eventLabels) as EventPick[]
+
+const eventByOutcome: Partial<Record<Outcome, EventPick>> = {
+  Wd: 'wide',
+  Nb: 'no-ball',
+  W: 'wicket',
+  '4': 'four',
+  '6': 'six',
+}
+
+export function eventsInOver(outcomes: Outcome[]) {
+  const hits = new Set<EventPick>()
+  let freeHitDue = false
+  for (const outcome of outcomes) {
+    const event = eventByOutcome[outcome]
+    if (event) hits.add(event)
+    // A chase can end on the no-ball itself, with no free hit ever faced.
+    if (outcome === 'Nb') freeHitDue = true
+    else if (freeHitDue && outcome !== 'Wd') {
+      hits.add('free-hit')
+      freeHitDue = false
+    }
+  }
+  return [...hits]
+}
 export type Over = { innings: number; over: number }
 export type Prediction = Over & {
   bucket: Bucket
+  event: EventPick | null
+  eventHit: boolean | null
   points: number | null
   actualRuns: number | null
   voided: boolean

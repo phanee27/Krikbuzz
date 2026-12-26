@@ -4,13 +4,16 @@ import type { Database } from './db/database.ts'
 import { oversPerInnings, type Score } from '../shared/cricket.ts'
 import {
   buckets,
+  eventOptions,
+  eventsInOver,
   nextOver,
   pointsFor,
   type Prediction,
   type Leader,
 } from '../shared/predictions.ts'
 
-const fields = 'innings, over_no AS "over", bucket, points, actual_runs AS "actualRuns", voided'
+const fields = `innings, over_no AS "over", bucket, points, actual_runs AS "actualRuns", voided,
+  event_pick AS "event", event_hit AS "eventHit"`
 
 export function leaderboard(db: Database) {
   return db.query<Leader>(
@@ -29,10 +32,11 @@ export async function settleOver(query: Database['query'], score: Score) {
   const points = buckets.map((bucket) => pointsFor(bucket, score.overRuns))
   const scored = await query(
     `UPDATE predictions SET actual_runs = $3,
+       event_hit = CASE WHEN event_pick IS NOT NULL THEN event_pick = ANY($7::text[]) END,
        points = CASE bucket WHEN '0-5' THEN $4::smallint WHEN '6-10' THEN $5::smallint ELSE $6::smallint END
      WHERE match_id='demo' AND innings=$1 AND over_no=$2 AND points IS NULL AND NOT voided
      RETURNING 1`,
-    [score.innings, score.over, score.overRuns, ...points],
+    [score.innings, score.over, score.overRuns, ...points, eventsInOver(score.thisOver)],
   )
   if (score.finished) {
     await query(
@@ -49,7 +53,10 @@ export function predictionRoutes(db: Database) {
 
   router.post('/predictions', async (req, res) => {
     const user = await requireUser(db, req)
-    const { innings, over, bucket } = req.body ?? {}
+    const { innings, over, bucket, event = null } = req.body ?? {}
+    if (event !== null && !eventOptions.includes(event)) {
+      throw new HttpError(400, 'Choose a valid over event.')
+    }
     if (
       !Number.isSafeInteger(innings) ||
       innings < 1 ||
@@ -68,9 +75,9 @@ export function predictionRoutes(db: Database) {
         throw new HttpError(409, 'Predictions are open only for the next over.')
       }
       const [pick] = await tx.query<Prediction>(
-        `INSERT INTO predictions (match_id, innings, over_no, user_id, bucket)
-         VALUES ('demo', $1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING ${fields}`,
-        [innings, over, user.id, bucket],
+        `INSERT INTO predictions (match_id, innings, over_no, user_id, bucket, event_pick)
+         VALUES ('demo', $1, $2, $3, $4, $5) ON CONFLICT DO NOTHING RETURNING ${fields}`,
+        [innings, over, user.id, bucket, event],
       )
       if (!pick) throw new HttpError(409, 'You already picked a range for this over.')
       return pick

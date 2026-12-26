@@ -79,11 +79,20 @@ try {
         await guest.getByRole('heading', { name: 'Welcome back' }).waitFor()
         await guest.keyboard.press('Escape')
         await page.getByRole('button', { name: '6–10 runs' }).click()
+        const eventGroup = page.getByRole('group', { name: 'Optional event in the predicted over' })
+        const wide = eventGroup.getByRole('button', { name: 'Wide' })
+        await wide.click()
+        await wide.click()
+        assert.equal(await wide.getAttribute('aria-pressed'), 'false')
+        await eventGroup.getByRole('button', { name: 'Free hit' }).click()
+        await eventGroup.getByRole('button', { name: 'Wicket' }).click()
+        assert.equal(await eventGroup.getByRole('button', { pressed: true }).count(), 1)
         await page.getByRole('button', { name: 'Lock pick' }).click()
         await page.getByText('Pick locked').waitFor()
         await page.reload()
         await page.getByRole('button', { name: 'My picks' }).click()
         await page.getByText('Pending').waitFor()
+        await page.getByText('Wicket · Waiting').waitFor()
         if (process.env.SCREENSHOT_DIR) {
           await page.screenshot({
             path: process.env.SCREENSHOT_DIR + '/pick-locked.png',
@@ -95,6 +104,7 @@ try {
           .filter({ hasText: 'Test Fan' })
           .waitFor({ timeout: 55000 })
         await page.getByText('Pending').waitFor({ state: 'detached' })
+        await page.getByText(/^Wicket · (Hit|Miss)$/).waitFor()
         const reward = await page.locator('.rankings tbody td:last-child').first().textContent()
         assert.match(reward ?? '', /^\+(3|10)$/)
         await page.getByRole('button', { name: 'Leaderboard' }).click()
