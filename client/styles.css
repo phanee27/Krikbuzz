@@ -682,3 +682,40 @@ main :focus-visible {
     width: 20px;
   }
 }
+
+.wicket-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin: -8px 0 -8px auto;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0 12px;
+  background: #081732d9;
+  border: 1px solid #ffffff66;
+  border-radius: 999px;
+  color: white;
+  font-size: 12px;
+}
+.wicket-toggle:hover,
+.wicket-toggle[aria-pressed='true'] {
+  background: var(--color-lime);
+  color: var(--color-navy);
+}
+@media (width < 640px) {
+  .wicket-toggle {
+    padding: 0;
+  }
+}
+@media (width < 380px) {
+  .match-meta > span:nth-child(2) {
+    display: none;
+  }
+  .match-meta {
+    gap: 6px;
+  }
+  .match-meta span:nth-child(n + 3)::before {
+    margin-right: 6px;
+  }
+}

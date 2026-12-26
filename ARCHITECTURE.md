@@ -11,6 +11,10 @@ flowchart LR
   Sim --> DB
   Sim -->|Committed delivery| Hub[WebSocket hub]
   Hub -->|Ordered balls| Browser
+  Sim -->|Committed wickets| Alerts[Web Push sender]
+  Alerts -->|Encrypted alert| Push[Browser push service]
+  Push --> Worker[Service worker]
+  Worker -->|Notification click| Browser
   Hub -->|Replay| DB
   API -->|Chat text or question and verified facts| Model[Gemini or Ollama]
   Sim -->|After broadcast| Insights[Commentary and recaps]
@@ -36,6 +40,7 @@ Hosted PostgreSQL lets multiple processes share a single source of match data.
 | balls | Compact delivery history and commentary | Each sequence number is unique within its match. |
 | predictions | A fan's selected bucket and eventual points | The same fan cannot enter twice for the same match, innings and over. |
 | innings_summaries | Three highlights, team, score and AI status | One recap per match and innings. |
+| wicket_alerts | Browser subscription, fan and game number | A push endpoint has at most one active registration. |
 | chat | Messages, senders and timestamps | Indexes support per-match history and recent posts by a fan. |
 
 ## Authentication and authorization
@@ -182,3 +187,37 @@ the batters' runs, excluding extras. When two players tie, the server includes b
 The model selects fact keys. Only the matching server strings are rendered, so a
 model-supplied number never enters the answer. Unsupported questions are declined.
 If generation fails, the first relevant fact remains available with `ai=false`.
+
+## Offline scorecard and installation
+
+The production build hashes the service worker and public app assets to name a cache.
+Installation precaches the HTML, icons, manifest, stadium, fonts and Vite bundles.
+Activation removes obsolete Krikbuzz caches. Navigation tries the network first and uses
+cached HTML on failure. API, auth and chat requests bypass the cache. The development
+worker handles push events without caching source files.
+
+The React client saves a public scorecard and up to 24 recent deliveries in local storage.
+If a fresh page cannot fetch the initial snapshot, it displays the saved score with an
+offline indicator and the delivery time. It keeps trying to fetch a fresh snapshot.
+A tab already open when connectivity drops uses its live sequence for WebSocket replay.
+Storage can be unavailable or evicted, so an offline first visit cannot supply a scorecard.
+
+## Voice questions and wicket alerts
+
+The microphone starts one English (India) speech recognition session after a click.
+The final transcript follows the typed question path. Cancelling or leaving the component
+aborts recognition. Read-aloud uses the browser's speech synthesis on demand.
+
+The bell retrieves the application public key. After a signed-in fan opts in, the browser
+creates a subscription and posts it to `/api/matches/demo/alerts`. The server restricts
+outbound destinations to known HTTPS push services. It checks the game number under
+a match row lock so a late request cannot subscribe to a new game. Two consecutive
+innings share a game number. A device can check or remove its own registration by
+presenting the endpoint and its subscription secret.
+
+The server publishes each committed ball to sockets before starting notification work.
+Only a scored wicket triggers delivery. Replays do not resend alerts. Web Push runs in
+batches of 16 with a 45-second TTL, and stale endpoints returning 404 or 410 are removed.
+The last wicket is eligible before cleanup at the result. Push delivery is best effort,
+with no retry queue. The worker shows the batter, bowler, score and overs. A click
+focuses the match tab or opens the match centre.

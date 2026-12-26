@@ -1,3 +1,4 @@
+import { InstallApp, WicketAlerts } from './DeviceTools.tsx'
 import { AskMatch, Recap } from './MatchInsights.tsx'
 import { FanChat } from './FanChat.tsx'
 import { Account } from './Account.tsx'
@@ -16,6 +17,9 @@ export function App() {
   const [user, setUser] = useState<User | null>(null)
   const loginRef = useRef<() => void>(null)
   const score = match?.score
+  const offline = status === 'offline'
+  const lastTime = match?.balls.at(-1)?.time
+  const game = Math.ceil((score?.innings ?? 1) / 2)
   const target = nextOver(score ?? null)
   const history = usePicks(user, score ?? null, status === 'live')
   return (
@@ -28,14 +32,21 @@ export function App() {
               Krikbuzz <span className="text-lime">Live</span>
             </span>
           </div>
-          <Account user={user} setUser={setUser} loginRef={loginRef} />
+          {!offline && <Account user={user} setUser={setUser} loginRef={loginRef} />}
         </div>
       </header>
       <main className="container-width">
         <h1 className="sr-only">India vs Australia · T20 match centre</h1>
         {status === 'offline' && (
           <div className="offline" role="alert">
-            <span>Connection lost. Reconnecting…</span>
+            <span>
+              Connection lost. Reconnecting…
+              {lastTime && (
+                <small className="block">
+                  Last delivery · {new Date(lastTime).toLocaleString()}
+                </small>
+              )}
+            </span>
             <button onClick={retry}>
               <RefreshCw size={14} /> Retry
             </button>
@@ -43,36 +54,53 @@ export function App() {
         )}
         {match && score ? (
           <>
-            <Scoreboard score={score} last={match.balls.at(-1)} connected={status === 'live'} />
-            <PredictionCard
-              key={target.innings + '-' + target.over}
-              target={target}
-              user={user}
-              history={history}
-              connected={status === 'live'}
-              onLogin={() => loginRef.current?.()}
-            />
+            <Scoreboard score={score} last={match.balls.at(-1)} connected={status === 'live'}>
+              {status === 'live' && !score.result && (
+                <WicketAlerts
+                  key={game}
+                  game={game}
+                  loggedIn={!!user}
+                  onLogin={() => loginRef.current?.()}
+                />
+              )}
+            </Scoreboard>
+            {!offline && (
+              <PredictionCard
+                key={target.innings + '-' + target.over}
+                target={target}
+                user={user}
+                history={history}
+                connected={status === 'live'}
+                onLogin={() => loginRef.current?.()}
+              />
+            )}
             <div className="panels">
               <div className="score-column">
                 <Scorecard score={score} />
-                <FanChat
-                  key={'chat-' + user?.id}
-                  chat={chat}
-                  user={user}
-                  connected={status === 'live'}
-                  onLogin={() => loginRef.current?.()}
-                />
-                <Rankings
-                  key={user?.id}
-                  user={user}
-                  history={history}
-                  leaders={leaders}
-                  failed={boardError}
-                  retry={refreshBoard}
-                />
+                {!offline && (
+                  <>
+                    <FanChat
+                      key={'chat-' + user?.id}
+                      chat={chat}
+                      user={user}
+                      connected={status === 'live'}
+                      onLogin={() => loginRef.current?.()}
+                    />
+                    <Rankings
+                      key={user?.id}
+                      user={user}
+                      history={history}
+                      leaders={leaders}
+                      failed={boardError}
+                      retry={refreshBoard}
+                    />
+                  </>
+                )}
               </div>
               <div className="score-column">
-                <AskMatch connected={status === 'live'} chasing={score.target !== null} />
+                {!offline && (
+                  <AskMatch connected={status === 'live'} chasing={score.target !== null} />
+                )}
                 {summary && <Recap summary={summary} />}
                 <Feed balls={match.balls} innings={score.innings} key={score.innings} />
               </div>
@@ -88,6 +116,7 @@ export function App() {
             </div>
           )
         )}
+        <InstallApp />
       </main>
     </>
   )

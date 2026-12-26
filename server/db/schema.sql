@@ -82,3 +82,14 @@ CREATE TABLE IF NOT EXISTS innings_summaries (
   summary jsonb NOT NULL,
   PRIMARY KEY (match_id, innings)
 );
+
+-- Alerts are scoped to one browser and one game of the looping demo.
+CREATE TABLE IF NOT EXISTS wicket_alerts (
+  endpoint text PRIMARY KEY,
+  match_id text NOT NULL REFERENCES matches(id),
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  game integer NOT NULL CHECK (game > 0),
+  p256dh text NOT NULL,
+  auth text NOT NULL
+);
+CREATE INDEX IF NOT EXISTS alerts_by_game ON wicket_alerts (match_id, game);

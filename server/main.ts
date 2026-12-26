@@ -1,5 +1,6 @@
 import { createServer } from 'node:http'
 import express from 'express'
+import { createAlerts, pushKeys } from './alerts.ts'
 import { createApp } from './app.ts'
 import { openDatabase } from './db/database.ts'
 import { provisionAdmin } from './auth.ts'
@@ -15,8 +16,12 @@ console.log(
   process.env.DATABASE_URL ? 'Connected to PostgreSQL' : 'Local PostgreSQL ready (PGlite)',
 )
 const hub = createHub(db)
-const insights = withInsights(db, hub.publish)
-const app = createApp(db, insights.publish)
+const alerts = createAlerts(db, await pushKeys())
+const insights = withInsights(db, (event) => {
+  hub.publish(event)
+  alerts.notify(event)
+})
+const app = createApp(db, insights.publish, { alerts })
 const server = createServer(app)
 hub.attach(server)
 let closeVite: (() => Promise<void>) | undefined
@@ -46,7 +51,7 @@ async function shutdown() {
   hub.close()
   await closeVite?.()
   await stopped
-  await insights.drain()
+  await Promise.all([insights.drain(), alerts.drain()])
   await db.close()
 }
 process.once('SIGINT', shutdown)

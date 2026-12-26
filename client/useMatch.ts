@@ -1,3 +1,4 @@
+import { remember, restore } from './offline.ts'
 import type { Summary, Commentary, InsightEvent } from '../shared/insights.ts'
 import { useEffect, useRef, useState } from 'react'
 import type { Ball, Score, Snapshot } from '../shared/cricket.ts'
@@ -11,6 +12,9 @@ export function useMatch() {
   const [summary, setSummary] = useState<Summary | null>(null)
   const [match, setMatch] = useState<Snapshot | null>(null)
   const [status, setStatus] = useState<'loading' | 'live' | 'offline'>('loading')
+  useEffect(() => {
+    if (match && status === 'live') remember(match)
+  }, [match, status])
   const retry = useRef(() => {})
   const [leaders, setLeaders] = useState<Leader[] | null>(null)
   const [boardError, setBoardError] = useState(false)
@@ -68,6 +72,7 @@ export function useMatch() {
 
     function reconnect() {
       if (stopped) return
+      if (cursor === undefined) setMatch((current) => current ?? restore())
       setStatus('offline')
       window.clearTimeout(timer)
       timer = window.setTimeout(connect, delay)

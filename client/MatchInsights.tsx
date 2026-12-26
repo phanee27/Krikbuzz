@@ -1,3 +1,4 @@
+import { useVoice, ReadAnswer } from './Voice.tsx'
 import { useState, type SubmitEvent } from 'react'
 import { ArrowUp, NotebookText, Sparkles } from 'lucide-react'
 import type { Answer, Summary } from '../shared/insights.ts'
@@ -31,9 +32,10 @@ export function AskMatch({ connected, chasing }: { connected: boolean; chasing: 
     }
   }
 
+  const { listening, button } = useVoice(ask, setError)
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
-    void ask(draft.trim())
+    if (!listening) void ask(draft.trim())
   }
 
   const suggestions = [
@@ -57,7 +59,7 @@ export function AskMatch({ connected, chasing }: { connected: boolean; chasing: 
               className="rounded-full bg-violet-50 px-3 py-2 text-xs font-semibold text-violet-800 hover:bg-violet-100 disabled:opacity-60"
               key={label}
               onClick={() => ask(question)}
-              disabled={busy || !connected}
+              disabled={busy || listening || !connected}
             >
               {label}
             </button>
@@ -71,21 +73,27 @@ export function AskMatch({ connected, chasing }: { connected: boolean; chasing: 
             placeholder={connected ? 'Who is on strike?' : 'Waiting for connection…'}
             maxLength={240}
             value={draft}
-            readOnly={busy}
+            readOnly={busy || listening}
             onChange={(e) => {
               setDraft(e.target.value)
               setError('')
             }}
           />
+          {!busy && connected && button}
           <button
             aria-label="Ask question"
-            disabled={busy || !draft.trim() || !connected}
-            className="grid size-11 place-items-center rounded-xl bg-violet-700 text-white hover:bg-violet-800 disabled:bg-slate-200 disabled:text-slate-600"
+            disabled={busy || listening || !draft.trim() || !connected}
+            className="grid size-11 shrink-0 place-items-center rounded-xl bg-violet-700 text-white hover:bg-violet-800 disabled:bg-slate-200 disabled:text-slate-600"
           >
             <ArrowUp size={19} />
           </button>
         </form>
         <div role="status" className="text-sm">
+          {listening && (
+            <p className="mt-3 text-violet-800">
+              Listening… Your question will be sent when you finish speaking.
+            </p>
+          )}
           {busy && <p className="mt-3 text-slate-600">Checking the scorecard…</p>}
           {error && <p className="mt-3 text-red-700">{error}</p>}
           {result && (
@@ -95,6 +103,7 @@ export function AskMatch({ connected, chasing }: { connected: boolean; chasing: 
               <p className="text-xs text-slate-600">
                 {result.ai ? 'AI · ' : ''}Scorecard through delivery {result.seq}
               </p>
+              {!listening && <ReadAnswer text={result.answer} />}
             </div>
           )}
         </div>

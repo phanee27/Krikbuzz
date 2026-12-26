@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Radio, WifiOff } from 'lucide-react'
 import { ballLimit, type Ball, type Outcome, type Score, type Team } from '../shared/cricket.ts'
 
@@ -73,10 +74,12 @@ export function Scoreboard({
   score,
   last,
   connected,
+  children,
 }: {
   score: Score
   last?: Ball
   connected: boolean
+  children?: ReactNode
 }) {
   const opponent = score.team === 'India' ? 'Australia' : 'India'
   const highlight = last?.wicket
@@ -98,6 +101,7 @@ export function Scoreboard({
           <span>T20</span>
           <span>{score.target === null ? '1st innings' : '2nd innings'}</span>
           <span className="simulation">Simulation</span>
+          {children}
         </div>
         <div className="batting-side">
           <Flag team={score.team} />

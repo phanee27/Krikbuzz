@@ -111,7 +111,7 @@ test(
         return firstChoice(prompt, input, fields)
       },
     )
-    const server = createApp(db, insights.publish, undefined, firstChoice).listen(0, '127.0.0.1')
+    const server = createApp(db, insights.publish, { generate: firstChoice }).listen(0, '127.0.0.1')
     t.after(async () => {
       pause.resolve()
       await insights.drain()

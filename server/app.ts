@@ -4,22 +4,31 @@ import { authRoutes, HttpError, requireAdmin } from './auth.ts'
 import { matchRoutes } from './matches.ts'
 import { insightRoutes } from './questions.ts'
 import type { Generate } from './model.ts'
+import type { createAlerts } from './alerts.ts'
 import { chatRoutes } from './chat.ts'
-import { createModerator } from './moderation.ts'
+import { createModerator, type Moderator } from './moderation.ts'
 import type { Publish } from './simulator.ts'
 
 // Keep the API independent of the port and the frontend so tests can start it in isolation.
 export function createApp(
   db: Database,
   publish?: Publish,
-  moderate = createModerator(),
-  generate?: Generate,
+  {
+    moderate = createModerator(),
+    generate,
+    alerts,
+  }: {
+    moderate?: Moderator
+    generate?: Generate
+    alerts?: ReturnType<typeof createAlerts>
+  } = {},
 ) {
   const app = express()
   app.disable('x-powered-by')
   app.use('/api', express.json({ limit: '16kb' }))
   app.use('/api/auth', authRoutes(db))
   app.use('/api/matches', matchRoutes(db, publish))
+  if (alerts) app.use('/api/matches', alerts.routes)
   app.use('/api/matches', insightRoutes(db, generate))
   app.use('/api/matches', chatRoutes(db, moderate, publish))
 

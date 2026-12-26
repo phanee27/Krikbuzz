@@ -185,6 +185,43 @@ models fail. The UI marks only successful AI responses. On reconnect,
 The demo runs continuously. At one delivery every 2.5 seconds, commentary alone can
 use about 34,560 model requests per day. Check the hosting quota before enabling a paid key.
 
+## Step 9 · Install, offline mode, voice and wicket alerts
+
+For an offline reload, stop the development server and run the production build.
+
+```sh
+npm run build
+npm start
+```
+
+Open [the match centre](http://127.0.0.1:3000) online and wait for a few deliveries.
+Use the same browser and address throughout these checks. Hosted deployments need HTTPS.
+
+1. **Install.** Select **Install Krikbuzz Live** at the bottom of the page. Follow the
+   browser prompt or instructions. The browser decides whether installation is available.
+   See the [PWA installation guide](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Making_PWAs_installable).
+2. **Offline scorecard.** Switch Chrome DevTools → Network to Offline, then reload normally.
+   The latest saved score, last delivery time, full scorecard and recent balls remain visible.
+   Reconnect to resume live updates. The development worker skips caching Vite source files.
+3. **Ask by voice.** In a browser with [speech recognition](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition),
+   tap the microphone in **Ask the match** and say “Who is the top scorer?”. The final
+   transcript is sent automatically. The browser may send audio to its speech service.
+   Krikbuzz receives only the text. Use **Read aloud** to speak an answer where supported.
+   Typed questions remain available without microphone permission.
+4. **Wicket alerts.** Log in, tap the scoreboard bell, choose **Notify me this game** and
+   allow notifications. Leave the tab to check background delivery. Click the notification
+   to return to the match. Alerts belong to this device and stop at the result, including
+   if you log out earlier. To stop sooner, use the bell and **Turn off alerts**.
+   Browser and OS settings affect delivery. See [Web Push subscriptions](https://developer.mozilla.org/en-US/docs/Web/API/PushManager/subscribe).
+
+Local file-backed PostgreSQL generates development keys in ignored `.data/web-push.json`.
+With hosted PostgreSQL, generate a stable key pair once using
+`npx web-push generate-vapid-keys` in a private terminal. Store `VAPID_PUBLIC_KEY`,
+`VAPID_PRIVATE_KEY` and an HTTPS contact URL or mailto address for `VAPID_SUBJECT` in
+the host's secrets. Never commit the private key. The hosted app disables alerts if
+keys are absent. The [web-push library](https://github.com/web-push-libs/web-push)
+handles payload encryption and signing.
+
 ## Verify changes
 
 - `npm test` checks scoring rules, the API contract, permissions, rollback, restart and ordered history in isolated databases.
@@ -200,6 +237,10 @@ use about 34,560 model requests per day. Check the hosting quota before enabling
 - Use `TEST_INSIGHTS=1 npm run test:browser` with a working model to check commentary,
   questions, refusal and reload in Chrome. API tests use isolated model responses.
 - `npm run build` type-checks the project and creates the production frontend.
+- `npm run test:devices` checks the built app in Chrome using an isolated database. It verifies
+  the manifest, offline reload, reconnection, voice controls and notification handling.
+  Speech, subscription and OS notification interfaces are simulated. Test actual microphone
+  input and background delivery separately on a supported device.
 - `npm start` serves that build. Stop the development server first if using the same port.
 
 ## Feature status
@@ -207,7 +248,9 @@ use about 34,560 model requests per day. Check the hosting quota before enabling
 The match centre supports accounts, the simulator, a live scoreboard, scorecards, delivery
 history, single-server WebSocket replay, prediction scoring, live rankings and moderated fan chat.
 It also includes constrained AI commentary, match questions and three-highlight innings recaps.
-Admin controls are available through the API. Multi-server broadcasting is pending.
+Production builds include an installable app, offline scorecard, voice questions, read-aloud
+answers and opt-in Web Push alerts. Admin controls are available through the API.
+Multi-server broadcasting is pending.
 
 ## AI usage log
 
@@ -220,3 +263,4 @@ Admin controls are available through the API. Multi-server broadcasting is pendi
 - Step 6 extension. Codex added optional event picks, settlement and tests for free hits and no-balls.
 - Step 7. Codex assisted with match chat, rate limiting, Gemini and Ollama moderation, and chat tests.
 - Step 8. Codex assisted with structured model output, nonblocking commentary, score-based answers, innings summaries and model failure tests.
+- Step 9. Codex assisted with offline scorecard storage, service worker caching, Web Push, voice controls, browser tests and documentation.

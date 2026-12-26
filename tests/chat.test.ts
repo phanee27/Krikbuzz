@@ -56,12 +56,14 @@ test(
     const started = Promise.withResolvers<void>()
     const resume = Promise.withResolvers<void>()
     const server = createServer(
-      createApp(db, hub.publish, async (text) => {
-        if (text === 'wait') {
-          started.resolve()
-          await resume.promise
-        }
-        return text !== 'blocked'
+      createApp(db, hub.publish, {
+        moderate: async (text) => {
+          if (text === 'wait') {
+            started.resolve()
+            await resume.promise
+          }
+          return text !== 'blocked'
+        },
       }),
     )
     hub.attach(server)
