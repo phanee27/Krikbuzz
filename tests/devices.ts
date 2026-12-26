@@ -17,7 +17,13 @@ const hub = createHub(db)
 const alerts = createAlerts(db, webpush.generateVAPIDKeys(), async () => {
   throw Error('No external pushes in tests')
 })
-const app = createApp(db, hub.publish, { alerts, generate: async () => null })
+const app = createApp(db, hub.publish, {
+  alerts,
+  generate: async (_, input) => {
+    const { facts } = JSON.parse(input)
+    return { provider: 'Ollama', answer: facts.battingTeam + ' ' + facts['[score]'] }
+  },
+})
 app.use(express.static('dist'))
 const server = createServer(app)
 hub.attach(server)
@@ -151,7 +157,7 @@ try {
   assert.equal(shown, 'Wicket!')
   console.log('Alert opt-in, reload, opt-out and service worker push rendering passed.')
   await advance(db, true, hub.publish)
-  await page.waitForFunction(() => JSON.parse(localStorage.getItem('krikbuzz.demo.v1')!).seq === 2)
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('krikbuzz.demo.v2')!).seq === 2)
   const saved = await page.locator('.batting-side').innerText()
   if (process.env.SCREENSHOT_DIR)
     await page.screenshot({

@@ -11,7 +11,7 @@ import {
 } from '../shared/cricket.ts'
 
 // Illustrative demo lineups. The last five players rotate as bowlers.
-const squads: Record<Team, string[]> = {
+export const squads: Record<Team, string[]> = {
   India: [
     'Rohit Sharma',
     'Shubman Gill',

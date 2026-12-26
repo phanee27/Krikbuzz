@@ -185,9 +185,9 @@ export function Feed({ balls, innings }: { balls: Ball[]; innings: number }) {
               </b>
               <p>
                 {ball.aiCommentary && (
-                  <span title="AI commentary">
+                  <span title={ball.provider + ' commentary'}>
                     <Sparkles className="mr-1 inline text-violet-700" size={13} />
-                    <span className="sr-only">AI commentary. </span>
+                    <span className="sr-only">{ball.provider} commentary. </span>
                   </span>
                 )}
                 {ball.commentary}

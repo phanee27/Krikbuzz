@@ -58,8 +58,8 @@ try {
     const ask = page.getByRole('region', { name: 'Ask the match' })
     await page.setViewportSize({ width: 320, height: 740 })
     await ask.getByRole('button', { name: 'Top scorer' }).click()
-    await ask.getByText(/AI · Scorecard through delivery/).waitFor({ timeout: 16000 })
-    await ask.getByText(/Top scorer:|No batter has scored/).waitFor()
+    await ask.getByText(/(Gemini|Ollama) · Scorecard through delivery/).waitFor({ timeout: 16000 })
+    await ask.locator('[data-refused="false"]').waitFor()
     await page.locator('.delivery .sr-only').first().waitFor({ timeout: 16000 })
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     if (process.env.SCREENSHOT_DIR) {
@@ -73,11 +73,14 @@ try {
     const input = ask.getByLabel('Match question')
     await input.fill('Who will win tomorrow?')
     await input.press('Enter')
-    await ask.getByText(/can’t answer/).waitFor()
+    await ask.locator('[data-refused="true"]').waitFor({ timeout: 16000 })
     await input.fill('What is the score?')
     await input.press('Enter')
-    await ask.getByText(/AI · Scorecard through delivery/).waitFor({ timeout: 16000 })
-    await ask.getByText(/(India|Australia) [0-9]+\/[0-9]+ in/).waitFor()
+    await ask.getByText(/(Gemini|Ollama) · Scorecard through delivery/).waitFor({ timeout: 16000 })
+    await ask
+      .locator('[data-refused="false"]')
+      .filter({ hasText: /\d+\/\d+/ })
+      .waitFor()
     await page.reload()
     await page.locator('.delivery .sr-only').first().waitFor()
     console.log(

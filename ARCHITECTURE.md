@@ -149,44 +149,49 @@ PostgreSQL would continue to supply replay data.
 
 ## AI and factual accuracy
 
-[model.ts](server/model.ts) asks Gemini or Ollama for JSON. Each task supplies the
-allowed strings for each field. The server checks every field against those choices,
-discards extra fields and rejects malformed output. Small models can still pick a less
-useful phrase or context. The numeric values and names come from the server.
+[model.ts](server/model.ts) accepts free text for answers and commentary and three
+free-text fields for an innings recap. Only moderation uses a fixed set of verdicts.
+In auto mode the server gives Gemini up to six seconds. A timeout, provider error or
+failed content check can trigger Ollama with an eight-second budget. A Gemini safety
+block ends the request. After HTTP 429 the affected model client skips Gemini for
+one minute. Credentials stay on the server.
 
 ### Delivery updates
 
 1. The simulator commits a ball and scorecard together. The hub publishes the ball
-   immediately with a short factual description. Both admin and timed deliveries use
-   the same publisher in [main.ts](server/main.ts).
-2. [insights.ts](server/insights.ts) schedules a separate task. Only the delivery's
-   over, ball, batter, bowler and outcome determine the commentary prompt and allowed
-   phrases. The model composes a lead and finish. The choices exclude speed, shot
-   direction, location and milestones because the simulator does not record them.
-3. The worker writes the line to `balls.commentary` using match ID and sequence, then
-   broadcasts a `commentary` event. The browser replaces the existing line in place.
-   Commentary has no effect on the delivery cursor, even during replay.
+   immediately with the players and outcome. Admin and timed deliveries share the
+   publisher in [main.ts](server/main.ts).
+2. [insights.ts](server/insights.ts) sends that delivery's facts to a model in the
+   background. It checks for the relevant player, conflicting outcomes, extra numbers
+   and unsupported details such as bowling speed.
+3. The worker saves the line and its provider by match ID and sequence. A
+   `commentary` event updates the displayed ball without moving the replay cursor.
+   Older rows without a provider are excluded from the generated text.
 4. At innings end the server ranks batters by runs and bowlers by wickets, breaking
-   bowling ties by economy. The model composes one highlight for each leader and one
-   for the target or result. The saved `summary` event carries the innings number so a
-   delayed older recap cannot overwrite a more recent one in the browser.
+   bowling ties by economy. The model writes three highlights covering the batting
+   leader, bowling figures and chase target or final result. Ollama receives each
+   section separately to reduce confusion between figures. A `summary` event includes
+   the innings number so a delayed recap cannot replace a newer one.
 
-The worker limits concurrent commentary and recap jobs to eight. Extra jobs wait in
-memory and graceful shutdown drains them. A process crash can lose unfinished work.
-If both models are unavailable, the feed retains the outcome description and the server
-uses verified highlights. Both fallbacks are unmarked. Reconnection restores recent
-saved lines even when the corresponding ball was already received before disconnection.
+Up to eight commentary and recap jobs run concurrently. Others queue in memory.
+Graceful shutdown drains the queue. A crash can lose unfinished jobs. If generation
+fails, the score continues without that line or recap. Reconnection restores saved
+lines even when the corresponding ball was received before disconnection.
 
 ### Match questions
 
 [questions.ts](server/questions.ts) reads one stored scorecard and its sequence.
-For delivery-level questions it queries the same innings up to that sequence. This
-avoids mixing a new ball with an earlier score. Supported English topics produce
-named facts and optional context. For example, a scoring leader comes from comparing
-the batters' runs, excluding extras. When two players tie, the server includes both.
-The model selects fact keys. Only the matching server strings are rendered, so a
-model-supplied number never enters the answer. Unsupported questions are declined.
-If generation fails, the first relevant fact remains available with `ai=false`.
+Delivery queries use the same innings and stop at that sequence. The server selects
+facts for the topic and calculates statistics, including ties, before asking the model
+to write the answer. Unrecognized questions go to the model with no facts and a
+request for a refusal. If neither provider produces acceptable text the API returns 503.
+
+[grounding.ts](server/grounding.ts) resolves numeric references such as `[runs]`
+against the selected facts. A literal figure is accepted only if it matches a unique
+field. The checks reject missing required references, unknown numbers, conflicting
+units and unrelated roster names. These checks cannot verify every implication in
+natural language. Unfamiliar questions, ambiguous names and small local models can
+lead to refusals, failed validation or misleading wording.
 
 ## Offline scorecard and installation
 

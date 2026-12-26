@@ -1,6 +1,6 @@
 import type { Snapshot } from '../shared/cricket.ts'
 
-const key = 'krikbuzz.demo.v1'
+const key = 'krikbuzz.demo.v2'
 
 export function remember(match: Snapshot) {
   if (!match.score) return

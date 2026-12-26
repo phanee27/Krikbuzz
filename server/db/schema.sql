@@ -43,6 +43,10 @@ CREATE TABLE IF NOT EXISTS balls (
   delivered_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   PRIMARY KEY (match_id, seq)
 );
+-- Older rows used sentence fragments selected from a fixed list. Preserve them
+-- for history, but only show prose with a recorded generation provider.
+ALTER TABLE balls ADD COLUMN IF NOT EXISTS commentary_provider text
+  CHECK (commentary_provider IN ('Gemini','Ollama'));
 CREATE INDEX IF NOT EXISTS balls_innings ON balls (match_id, innings, seq);
 
 -- NULL means the over has not been scored. Zero means a scored miss.

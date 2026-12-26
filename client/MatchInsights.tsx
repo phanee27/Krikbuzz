@@ -21,6 +21,10 @@ export function AskMatch({ connected, chasing }: { connected: boolean; chasing: 
         body: JSON.stringify({ question }),
         signal: AbortSignal.timeout(16000),
       })
+      if (response.status === 503) {
+        setError('No verified AI response is available right now. Please retry.')
+        return
+      }
       if (!response.ok) throw Error()
       const data: Answer = await response.json()
       setResult({ ...data, question })
@@ -99,9 +103,11 @@ export function AskMatch({ connected, chasing }: { connected: boolean; chasing: 
           {result && (
             <div className="mt-3 rounded-xl bg-violet-50 p-3 wrap-anywhere">
               <p className="text-xs font-semibold text-violet-800">{result.question}</p>
-              <p className="my-1.5 font-medium">{result.answer}</p>
+              <p data-refused={result.refused} className="my-1.5 font-medium">
+                {result.answer}
+              </p>
               <p className="text-xs text-slate-600">
-                {result.ai ? 'AI · ' : ''}Scorecard through delivery {result.seq}
+                {result.provider} · Scorecard through delivery {result.seq}
               </p>
               {!listening && <ReadAnswer text={result.answer} />}
             </div>
@@ -123,7 +129,7 @@ export function Recap({ summary }: { summary: Summary }) {
         {summary.ai && (
           <span className="flex items-center gap-1 text-xs font-semibold text-violet-700">
             <Sparkles size={14} />
-            AI recap
+            {summary.provider} recap
           </span>
         )}
       </div>

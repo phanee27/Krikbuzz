@@ -1,3 +1,4 @@
+import type { Provider } from './insights.ts'
 export const ballsPerOver = 6
 export const oversPerInnings = 20
 export const ballLimit = oversPerInnings * ballsPerOver
@@ -31,7 +32,8 @@ export type Ball = Delivery &
     matchId: string
     seq: number
     time: number
-    commentary: string
+    commentary: string | null
+    provider: Provider | null
     aiCommentary: boolean
   }
 

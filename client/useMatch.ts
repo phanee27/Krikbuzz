@@ -46,15 +46,17 @@ export function useMatch() {
     let pending: Ball[] = []
     let lastRanking = 0
     // Commentary can arrive while the corresponding ball is still in replay.
-    const lines = new Map<number, string>()
+    const lines = new Map<number, Commentary>()
     function annotated(ball: Ball) {
-      const commentary = lines.get(ball.seq)
-      return commentary ? { ...ball, commentary, aiCommentary: true } : ball
+      const line = lines.get(ball.seq)
+      return line
+        ? { ...ball, commentary: line.commentary, provider: line.provider, aiCommentary: true }
+        : ball
     }
     function mergeInsights(updates: Commentary[], recap?: Summary | null) {
       if (recap) setSummary((old) => (!old || old.innings < recap.innings ? recap : old))
       if (!updates.length) return
-      for (const item of updates) lines.set(item.seq, item.commentary)
+      for (const item of updates) lines.set(item.seq, item)
       setMatch((current) => (current ? { ...current, balls: current.balls.map(annotated) } : null))
     }
     async function syncInsights(ws: WebSocket) {

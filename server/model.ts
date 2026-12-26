@@ -1,37 +1,53 @@
-// Each task defines the permitted values for each field. Validate them again
-// locally so even a provider that ignores its JSON schema cannot add facts.
-export type Choices = Record<string, readonly string[]>
+import type { Provider } from '../shared/insights.ts'
+
+// A null field is unrestricted prose. Only moderation uses an enum.
+type Fields = Record<string, readonly string[] | null>
+type Text = Record<string, string>
 export type Generate = (
   instructions: string,
   input: string,
-  choices: Choices,
+  fields: Fields,
   temperature?: number,
-) => Promise<Record<string, string> | null>
+  verify?: (draft: Text) => Text,
+) => Promise<(Text & { provider: Provider }) | null>
 
 export function createModel(env = process.env, request = fetch): Generate {
-  const key = env.GEMINI_API_KEY
+  const key = env.GEMINI_API_KEY?.trim()
   const model = env.GEMINI_MODEL || 'gemini-3.1-flash-lite'
   const ollama = env.OLLAMA_URL || 'http://127.0.0.1:11439'
+  let retryAfter = 0
 
-  return async (instructions, input, choices, temperature = 0) => {
-    const fields = Object.entries(choices)
+  return async (instructions, input, fields, temperature = 0, verify) => {
+    const names = Object.keys(fields)
+    const plain = names.length === 1 && fields[names[0]] === null
     const schema = {
       type: 'object',
       properties: Object.fromEntries(
-        fields.map(([name, values]) => [name, { type: 'string', enum: values }]),
+        Object.entries(fields).map(([name, values]) => [
+          name,
+          values ? { type: 'string', enum: values } : { type: 'string' },
+        ]),
       ),
-      required: Object.keys(choices),
+      required: names,
     }
 
-    function parse(text: string) {
-      const data = JSON.parse(text)
-      if (fields.some(([key, allowed]) => !allowed.includes(data?.[key]))) {
-        throw Error('Unverified model output')
+    function parse(text: string, provider: Provider) {
+      const data = plain ? { [names[0]]: text } : JSON.parse(text)
+      const draft: Text = {}
+      for (const name of names) {
+        const value = data?.[name]
+        if (
+          typeof value !== 'string' ||
+          !value.trim() ||
+          (fields[name] && !fields[name].includes(value))
+        )
+          throw Error('Invalid model response')
+        draft[name] = value.trim()
       }
-      return Object.fromEntries(fields.map(([key]) => [key, data[key] as string]))
+      return { ...(verify ? verify(draft) : draft), provider }
     }
 
-    if (key && env.AI_PROVIDER !== 'ollama') {
+    if (key && env.AI_PROVIDER !== 'ollama' && Date.now() >= retryAfter) {
       try {
         const response = await request(
           'https://generativelanguage.googleapis.com/v1beta/models/' +
@@ -40,50 +56,91 @@ export function createModel(env = process.env, request = fetch): Generate {
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-            signal: AbortSignal.timeout(4000),
+            signal: AbortSignal.timeout(6000),
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: instructions }] },
               contents: [{ role: 'user', parts: [{ text: input }] }],
               generationConfig: {
                 temperature,
-                responseMimeType: 'application/json',
-                responseJsonSchema: schema,
+                maxOutputTokens: 512,
+                ...(!plain && { responseMimeType: 'application/json', responseJsonSchema: schema }),
               },
             }),
           },
         )
-        if (!response.ok) throw Error('Gemini unavailable')
+        if (!response.ok) {
+          if (response.status === 429) retryAfter = Date.now() + 60000
+          throw Error('Gemini unavailable')
+        }
         const data = await response.json()
         const candidate = data.candidates?.[0]
-        // A provider safety stop is final. Only failures fall back to Ollama.
         if (
           data.promptFeedback?.blockReason ||
           ['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST'].includes(candidate?.finishReason)
         )
           return null
         if (candidate?.finishReason !== 'STOP') throw Error('Incomplete response')
-        return parse(candidate.content.parts.at(-1).text)
+        return parse(candidate.content.parts.at(-1).text, 'Gemini')
       } catch {
-        // Invalid or incomplete output is also a failed generation.
+        // Timeout, quota failure or ungrounded draft. Never log user input or credentials.
       }
     }
 
-    const response = await request(new URL('/api/chat', ollama), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(8000),
-      body: JSON.stringify({
-        model: env.OLLAMA_MODEL || 'qwen2.5:0.5b',
-        stream: false,
-        format: schema,
-        options: { temperature, num_predict: 192 },
-        messages: [
-          { role: 'system', content: instructions },
-          { role: 'user', content: input },
-        ],
-      }),
-    })
-    if (!response.ok) throw Error('Ollama unavailable')
-    return parse((await response.json()).message.content)
+    const signal = AbortSignal.timeout(8000)
+    async function local(system: string, content: string, structured: boolean, heat: number) {
+      const response = await request(new URL('/api/chat', ollama), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal,
+        body: JSON.stringify({
+          model: env.OLLAMA_MODEL || 'qwen2.5:0.5b',
+          stream: false,
+          ...(structured && { format: schema }),
+          options: { temperature: heat, num_predict: 180 },
+          messages: [
+            { role: 'system', content: system },
+            { role: 'user', content },
+          ],
+        }),
+      })
+      if (!response.ok) throw Error('Ollama unavailable')
+      const data = await response.json()
+      if (data.done_reason === 'length') throw Error('Incomplete response')
+      return data.message.content as string
+    }
+    // Small local models mix figures across sections. Generate each recap
+    // highlight in isolation under one shared deadline.
+    if (names.length > 1 && names.every((name) => fields[name] === null)) {
+      const sections = JSON.parse(input)
+      const output: Text = {}
+      for (const name of names) {
+        output[name] = await local(
+          name === 'bowling'
+            ? 'Report the cricket bowling figures in a short sentence. Keep the bowler name and exact wickets/runs notation. No other details.'
+            : 'Write one short cricket ' +
+                name +
+                ' sentence from only these facts. Keep exact figures as digits. No other details.',
+          JSON.stringify(sections[name]),
+          false,
+          0,
+        )
+      }
+      return parse(JSON.stringify(output), 'Ollama')
+    }
+    const text = await local(instructions, input, !plain, Math.min(temperature, 0.15))
+    try {
+      return parse(text, 'Ollama')
+    } catch (error) {
+      if (!plain || !verify) throw error
+      const retry = await local(
+        names[0] === 'commentary' && !/\d/.test(input)
+          ? 'Describe this cricket event in at most nine words. No numbers. Mention the name and outcome only.'
+          : 'State only the provided cricket facts in a short sentence. Keep the exact name, outcome and digits. If information is unavailable, politely decline.',
+        input,
+        false,
+        0,
+      )
+      return parse(retry, 'Ollama')
+    }
   }
 }

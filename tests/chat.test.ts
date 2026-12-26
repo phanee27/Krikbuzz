@@ -32,7 +32,7 @@ test('Gemini verdicts, safety stops, Ollama fallback and outages', async () => {
   })
   assert.equal(await check('blocked by model'), false)
   assert.deepEqual(calls, ['gemini', 'gemini', 'gemini'])
-  primary = new Response(null, { status: 429 })
+  primary = new Response(null, { status: 502 })
   assert.equal(await check('local check'), false)
   assert.deepEqual(calls.slice(-2), ['gemini', 'ollama'])
   primary = Response.json({

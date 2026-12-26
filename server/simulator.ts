@@ -11,7 +11,7 @@ import { drawOutcome, playBall } from './cricket.ts'
 import type { Database } from './db/database.ts'
 import { leaderboard, settleOver } from './predictions.ts'
 import type { ChatEvent } from '../shared/chat.ts'
-import { describe, type InsightEvent } from '../shared/insights.ts'
+import type { Provider, InsightEvent } from '../shared/insights.ts'
 import type { LeaderboardEvent } from '../shared/predictions.ts'
 
 const intervalMs = 2500
@@ -22,16 +22,17 @@ type StoredBall = Delivery & {
   seq: number
   time: number
   commentary: string | null
+  provider: Provider | null
 }
 
 const ballFields = `match_id AS "matchId", seq, innings, over_no AS "over", ball_no AS ball,
-  batter, bowler, outcome, commentary, floor(extract(epoch FROM delivered_at) * 1000)::float8 AS time`
+  batter, bowler, outcome, CASE WHEN commentary_provider IS NOT NULL THEN commentary END AS commentary,
+  commentary_provider AS provider, floor(extract(epoch FROM delivered_at) * 1000)::float8 AS time`
 
 function toBall(row: StoredBall): Ball {
   return {
     type: 'ball',
     ...row,
-    commentary: row.commentary ?? describe(row.outcome),
     aiCommentary: !!row.commentary,
     ...deliveryFacts(row.outcome),
   }

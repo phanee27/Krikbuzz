@@ -90,8 +90,8 @@ Australia chases, and a tie stands. The next delivery after a result starts a ne
 
 Open the match centre in two tabs. Scores, batter and bowler figures and the current over
 update together. Choose **Full scorecard** to inspect all players and switch innings during
-the chase. Filter the feed by boundaries or wickets. Each delivery appears immediately with an outcome description.
-A sparkle marks AI commentary when it arrives.
+the chase. Filter the feed by boundaries or wickets. Each delivery immediately shows
+the players and outcome. Hover over the sparkle on a generated line to see its provider.
 
 The first page load retrieves up to 256 recent deliveries. The browser keeps the last score
 visible when offline and automatically reconnects with its cursor. To inspect the protocol,
@@ -162,28 +162,32 @@ apply to all four AI tasks. With `AI_PROVIDER=auto`, the server tries Gemini whe
 is configured and falls back to a reachable Ollama server. To use the project’s local
 model exclusively, set `AI_PROVIDER=ollama`.
 
-- **Ball by ball** updates the score first. The model composes a short line from phrases
-  compatible with that delivery. Use `npm run db -- balls` to inspect saved commentary.
+- **Ball by ball** updates the score first. Gemini or Ollama writes a short line using
+  only that delivery's data. Use `npm run db -- balls` to inspect the saved text and provider.
 - **Ask the match** is public. Select a suggestion or type a question such as “Who is the
   top scorer?”, “How many sixes has Kohli hit?”, “What happened in the last over?” or
   “Who is on strike?”. The number under each answer identifies the last delivery included.
   A match-wide top scorer includes both innings during a chase. Add “in this innings”
-  to restrict the comparison. Ties show every leader.
+  to restrict the comparison. Ties include every leader. The model writes the answer
+  using facts from the simulator's stored scorecard and delivery history.
 - **Last innings** appears after an innings finishes. Its three highlights cover batting,
   bowling and the target or result. Run `npm run db -- summaries` to see stored recaps.
 
 Send JSON such as `{"question":"Who has taken the most wickets?"}` to
-`POST /api/matches/demo/ask`. The response includes `answer`, `seq` and `ai`. Unknown
+`POST /api/matches/demo/ask`. The response includes `answer`, `seq`, `provider`, `refused` and `ai`. Unknown
 matches return 404. Empty questions and questions longer than 240 characters return 400.
 The question handler recognizes a limited English cricket vocabulary. It may decline
 unfamiliar phrasing. Questions about future outcomes, weather or outside records receive
-a refusal. Supported questions and verified match facts go to the configured model.
+a model-written refusal. The server sends the question and the relevant facts to the
+provider. Avoid including personal information in questions.
 
-The score, recorded outcomes, supported statistics and recaps remain available if both
-models fail. The UI marks only successful AI responses. On reconnect,
+The server checks generated figures against the scorecard. If neither provider returns
+acceptable text, the score and delivery records keep updating, the missing commentary
+or recap stays absent, and questions return HTTP 503 with a retry message. On reconnect,
 `GET /api/matches/demo/insights` restores recent commentary and the latest recap.
-The demo runs continuously. At one delivery every 2.5 seconds, commentary alone can
-use about 34,560 model requests per day. Check the hosting quota before enabling a paid key.
+The demo runs even without viewers. One delivery every 2.5 seconds means up to 34,560
+commentary jobs per day. Retries can add requests. Check your Gemini quota or use
+`AI_PROVIDER=ollama` for long local sessions.
 
 ## Step 9 · Install, offline mode, voice and wicket alerts
 
@@ -247,7 +251,7 @@ handles payload encryption and signing.
 
 The match centre supports accounts, the simulator, a live scoreboard, scorecards, delivery
 history, single-server WebSocket replay, prediction scoring, live rankings and moderated fan chat.
-It also includes constrained AI commentary, match questions and three-highlight innings recaps.
+It also includes model-written commentary, match answers and three-highlight innings recaps.
 Production builds include an installable app, offline scorecard, voice questions, read-aloud
 answers and opt-in Web Push alerts. Admin controls are available through the API.
 Multi-server broadcasting is pending.
@@ -262,5 +266,5 @@ Multi-server broadcasting is pending.
 - Step 6. Codex assisted with prediction locking, scoring, leaderboard updates and multi-browser tests.
 - Step 6 extension. Codex added optional event picks, settlement and tests for free hits and no-balls.
 - Step 7. Codex assisted with match chat, rate limiting, Gemini and Ollama moderation, and chat tests.
-- Step 8. Codex assisted with structured model output, nonblocking commentary, score-based answers, innings summaries and model failure tests.
+- Step 8. Codex assisted with model-written commentary, scorecard retrieval, statistical checks, innings summaries and provider failure tests.
 - Step 9. Codex assisted with offline scorecard storage, service worker caching, Web Push, voice controls, browser tests and documentation.
