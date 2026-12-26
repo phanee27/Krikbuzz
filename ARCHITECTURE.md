@@ -25,6 +25,19 @@ Hosted PostgreSQL lets multiple processes share a single source of match data.
 | predictions | A fan's selected bucket and eventual points | The same fan cannot enter twice for the same match, innings and over. |
 | chat | Messages, senders and timestamps | Indexes support per-match history and recent posts by a fan. |
 
+## Authentication and authorization
+
+1. The public signup route reads only the name, email and password. PostgreSQL supplies
+   the default fan role. The server provisions an admin separately from its environment.
+2. The server derives a password hash using asynchronous scrypt and a fresh salt. A signup
+   transaction saves the new account and its first session together.
+3. Signup and login generate a random 32-byte bearer token. Only its SHA-256 digest and a
+   seven-day expiry are stored with the user ID. The web client uses an HttpOnly,
+   SameSite=Strict cookie scoped to `/api` and supplies `X-Krikbuzz: web` on mutations.
+4. Protected routes look up the session and current user role on every request. This costs
+   a database lookup and allows immediate revocation. A supplied Authorization header
+   takes priority over the cookie. Logout deletes only that session.
+
 ## Why delivery numbers and sequence numbers differ
 
 A wide followed by a four can produce two records for over 1, ball 1. They have distinct sequences,

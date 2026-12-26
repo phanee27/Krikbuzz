@@ -37,19 +37,46 @@ On startup, [database.ts](server/db/database.ts) runs [schema.sql](server/db/sch
 in a transaction. The script creates missing tables and inserts the demo fixture only
 if it is absent. See [the data model](ARCHITECTURE.md) for the key constraints.
 
+## Step 3 · Accounts and permissions
+
+Choose **Sign up** in the header. Enter a display name, email address and a password of
+8–128 characters. Refresh the page to check session persistence. Select your name to
+see your role and log out. Each public signup creates a fan account.
+
+| Request | Inputs and result |
+| --- | --- |
+| `POST /api/auth/signup` | JSON with `name`, `email` and `password`. Returns a token and user (201). |
+| `POST /api/auth/login` | JSON with `email` and `password`. Returns a new token and user (200). |
+| `GET /api/auth/me` | Returns the signed-in user or 401. |
+| `POST /api/auth/logout` | Revokes the current session (204). |
+| `GET /api/admin/stats` | Returns the fan count for an admin. Guests receive 401 and fans receive 403. |
+
+API clients send `Authorization: Bearer <token>` on protected requests. The web app uses
+an HttpOnly session cookie. Set `COOKIE_SECURE=true` on HTTPS hosts, including when a proxy handles TLS.
+
+To create an admin for local testing, set both `ADMIN_EMAIL` and `ADMIN_PASSWORD` privately in
+`.env` with an unused email and a unique password. Restart the server and log in with those
+credentials. Startup refuses to convert a fan or overwrite a different password. Removing these
+settings later leaves the database account intact. No admin credentials ship with the repository.
+
 ## Verify changes
 
 - `npm test` checks the API contract, constraints, rollback and persistence in isolated databases.
 - `npm run test:browser` checks screen sizes, connection failure and keyboard recovery with Google Chrome. Start the server first. Set `TEST_URL` to target a different address.
+- For browser tests that create a temporary account, start a separate server with
+  `DATABASE_URL='' PGLITE_DIR='memory://' PORT=37172 npm run dev`. In another terminal, run
+  `TEST_AUTH=1 TEST_URL=http://127.0.0.1:37172 npm run test:browser`. Stop the test server with Control+C.
 - `npm run build` type-checks the project and creates the production frontend.
 - `npm start` serves that build. Stop the development server first if using the same port.
 
 ## Feature status
 
-The initial screen checks API and database reachability. The match list is available through the API.
-Simulation, WebSocket replay, authentication, prediction scoring, chat and AI are pending.
+The match centre supports account creation, login, logout and database health checks.
+The match list and admin stats are available through the API.
+Simulation, WebSocket replay, prediction scoring, chat and AI are pending.
 
 ## AI usage log
 
 - Step 1. Codex assisted with project scaffolding, the match centre empty state, the health endpoint, tests and documentation.
 - Step 2. Codex assisted with PostgreSQL setup, schema design, match listing and persistence tests.
+- Step 3. Codex assisted with authentication, account forms, session handling, role checks and tests.

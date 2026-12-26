@@ -2,10 +2,12 @@ import { createServer } from 'node:http'
 import express from 'express'
 import { createApp } from './app.ts'
 import { openDatabase } from './db/database.ts'
+import { provisionAdmin } from './auth.ts'
 
 const host = process.env.HOST || '127.0.0.1'
 const port = Number(process.env.PORT || 3000)
-const db = await openDatabase(process.env.DATABASE_URL)
+const db = await openDatabase(process.env.DATABASE_URL, process.env.PGLITE_DIR)
+await provisionAdmin(db, process.env.ADMIN_EMAIL, process.env.ADMIN_PASSWORD)
 console.log(
   process.env.DATABASE_URL ? 'Connected to PostgreSQL' : 'Local PostgreSQL ready (PGlite)',
 )

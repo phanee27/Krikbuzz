@@ -5,6 +5,7 @@ const url = process.env.TEST_URL || 'http://127.0.0.1:3000'
 const browser = await chromium.launch({ channel: 'chrome' })
 try {
   const page = await browser.newPage()
+  page.setDefaultTimeout(7000)
   for (const width of [1280, 390, 320, 768]) {
     await page.setViewportSize({ width, height: 800 })
     await page.goto(url)
@@ -24,6 +25,48 @@ try {
   await page.getByRole('button', { name: 'Try again' }).press('Enter')
   await page.getByText('Server online').waitFor()
   console.log('Passed responsive layout, API failure and keyboard retry checks.')
+
+  // Only run account creation against a dedicated test database.
+  if (process.env.TEST_AUTH === '1') {
+    const email = `test-${crypto.randomUUID()}@example.com`
+    const password = crypto.randomUUID()
+    const dialog = page.getByRole('dialog')
+    const account = page.getByRole('button', { name: 'Account for Test Fan' })
+    const login = page.getByRole('button', { name: 'Log in', exact: true })
+    const logout = dialog.getByRole('button', { name: 'Log out' })
+    const passwordField = dialog.getByLabel('Password', { exact: true })
+    await page.setViewportSize({ width: 320, height: 640 })
+    await page.getByRole('button', { name: 'Sign up' }).click()
+    await dialog.getByLabel('Display name').fill('Test Fan')
+    await dialog.getByLabel('Email address').fill(email)
+    await passwordField.fill(password)
+    await dialog.getByRole('button', { name: 'Create account' }).click()
+    await account.waitFor()
+    await page.reload()
+    await account.click()
+    await dialog.getByText(email).waitFor()
+    await logout.click()
+    await login.click()
+    await dialog.getByLabel('Email address').fill(email)
+    await passwordField.fill('wrong-password')
+    await passwordField.press('Enter')
+    await dialog.getByRole('alert').waitFor()
+    await passwordField.fill(password)
+    await passwordField.press('Enter')
+    await account.click()
+    await logout.click()
+    await login.waitFor()
+    await page.reload()
+    await login.click()
+    await dialog.getByRole('button', { name: 'Sign up' }).click()
+    await dialog.getByLabel('Display name').waitFor()
+    if (process.env.SCREENSHOT_DIR) {
+      await page.screenshot({ path: `${process.env.SCREENSHOT_DIR}/krikbuzz-signup.png` })
+    }
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+    console.log('Passed signup, reload, logout, login retry and keyboard checks.')
+  }
 } finally {
   await browser.close()
 }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Account } from './Account.tsx'
 
 const messages = {
   checking: 'Checking server…',
@@ -28,20 +29,26 @@ export function App() {
     <>
       <header className="bg-navy text-white">
         <div className="container-width flex h-17 items-center justify-between sm:h-20">
-          <div className="flex items-center gap-2 text-xl font-black italic tracking-tight sm:text-2xl">
-            <img src="/ball.svg" alt="" width="30" height="30" />
+          <div className="flex items-center gap-1 text-base font-black italic tracking-tight min-[370px]:text-xl sm:gap-2 sm:text-2xl">
+            <img src="/ball.svg" alt="" width="30" height="30" className="max-[370px]:size-6" />
             <span>
               Krikbuzz <span className="text-lime">Live</span>
             </span>
           </div>
-          <div className="flex items-center gap-2 text-xs font-medium sm:text-sm" role="status">
+          <Account />
+        </div>
+      </header>
+      <main className="container-width py-8 sm:py-14">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Match centre</h1>
+          <div
+            className="flex items-center gap-2 text-xs font-medium text-slate-600 sm:text-sm"
+            role="status"
+          >
             <span className="status-dot" data-status={status} />
             {messages[status]}
           </div>
         </div>
-      </header>
-      <main className="container-width py-8 sm:py-14">
-        <h1 className="mb-5 text-2xl font-bold tracking-tight sm:text-3xl">Match centre</h1>
         <section className="stadium rounded-3xl text-white" aria-labelledby="match-status">
           <div className="px-7 pt-10 sm:px-12 sm:py-24 lg:px-16">
             <h2
