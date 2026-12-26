@@ -70,6 +70,54 @@ try {
     await passwordField.fill(password)
     await dialog.getByRole('button', { name: 'Create account' }).click()
     await account.waitFor()
+    if (process.env.TEST_CHAT === '1') {
+      const guest = await browser.newPage({ viewport: { width: 1280, height: 1020 } })
+      guest.setDefaultTimeout(15000)
+      try {
+        await guest.goto(url)
+        await guest.getByRole('button', { name: 'Log in to chat' }).click()
+        await guest.getByRole('heading', { name: 'Welcome back' }).waitFor()
+        await guest.keyboard.press('Escape')
+        const input = page.getByRole('textbox', { name: 'Chat message' })
+        const log = page.getByRole('log')
+        const other = guest.getByRole('log')
+        await input.fill('What a six!')
+        await input.press('Enter')
+        await other.getByText('What a six!').waitFor()
+        assert.equal(await log.getByText('What a six!').count(), 1)
+        await input.fill('You are a worthless piece of trash')
+        await input.press('Enter')
+        await page.getByRole('alert').filter({ hasText: 'respectful' }).waitFor()
+        assert.equal(await other.getByText('You are a worthless piece of trash').count(), 0)
+        assert.equal(await input.inputValue(), 'You are a worthless piece of trash')
+        await guest.context().setOffline(true)
+        await guest.getByText(/Connection lost/).waitFor()
+        await input.fill('Great shot!')
+        await page.getByRole('button', { name: 'Send message' }).click()
+        await log.getByText('Great shot!').waitFor()
+        await guest.context().setOffline(false)
+        await other.getByText('Great shot!').waitFor()
+        assert.equal(await other.getByText('What a six!').count(), 1)
+        await page.reload()
+        await log.getByText('Great shot!').waitFor()
+        assert.equal(await log.getByText('What a six!').count(), 1)
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+        if (process.env.SCREENSHOT_DIR) {
+          await page
+            .getByRole('region', { name: 'Fan chat' })
+            .screenshot({ path: process.env.SCREENSHOT_DIR + '/chat-mobile.png' })
+          await guest.screenshot({
+            path: process.env.SCREENSHOT_DIR + '/chat-desktop.png',
+            fullPage: true,
+          })
+        }
+        console.log(
+          'Passed live chat, moderation, offline history, deduplication and reload checks.',
+        )
+      } finally {
+        await guest.close()
+      }
+    }
     if (process.env.TEST_PICKS === '1') {
       const guest = await browser.newPage({ viewport: { width: 1280, height: 1020 } })
       try {

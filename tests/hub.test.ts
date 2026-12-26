@@ -66,13 +66,13 @@ test(
     await advance(db, true, hub.publish)
     assert.equal(received.length, 0)
     resume.resolve()
-    await t.waitFor(() => received.length >= 260)
+    await t.waitFor(() => assert.ok(received.length >= 260))
     const manual = await fetch(api + '/matches/demo/simulate', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + token },
     })
     assert.equal(manual.status, 200)
-    await t.waitFor(() => received.length >= 261)
+    await t.waitFor(() => assert.ok(received.length >= 261))
     assert.deepEqual(
       received.map((b) => b.seq),
       Array.from({ length: 261 }, (_, i) => i + 3),

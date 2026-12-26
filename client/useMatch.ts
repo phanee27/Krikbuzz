@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import type { Ball, Score, Snapshot } from '../shared/cricket.ts'
 import type { Leader, LeaderboardEvent } from '../shared/predictions.ts'
 
+import { useChat } from './FanChat.tsx'
+import type { ChatEvent } from '../shared/chat.ts'
+
 export function useMatch() {
+  const chat = useChat()
   const [match, setMatch] = useState<Snapshot | null>(null)
   const [status, setStatus] = useState<'loading' | 'live' | 'offline'>('loading')
   const retry = useRef(() => {})
@@ -74,11 +78,16 @@ export function useMatch() {
           if (stopped) return
           setStatus('live')
           void refreshBoard()
+          void chat.refresh()
           watchdog()
         }
         ws.onmessage = ({ data }) => {
           if (stopped || cursor === undefined) return
-          const event: (Ball & { score?: Score }) | LeaderboardEvent = JSON.parse(data)
+          const event: (Ball & { score?: Score }) | LeaderboardEvent | ChatEvent = JSON.parse(data)
+          if (event.type === 'chat') {
+            chat.merge([event.message])
+            return
+          }
           if (event.type === 'leaderboard') {
             if (event.seq > lastRanking) {
               lastRanking = event.seq
@@ -140,5 +149,5 @@ export function useMatch() {
     }
   }, [])
 
-  return { match, status, retry: () => retry.current(), leaders, boardError, refreshBoard }
+  return { chat, match, status, retry: () => retry.current(), leaders, boardError, refreshBoard }
 }

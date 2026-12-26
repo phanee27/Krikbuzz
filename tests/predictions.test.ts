@@ -152,7 +152,7 @@ test('predictions, settlements and live rankings', async (t) => {
     assert.equal((await mine(a))[0].eventHit, null)
     assert.equal((await mine(b))[0].eventHit, true)
     assert.equal((await mine(c))[0].eventHit, false)
-    await t.waitFor(() => rankings.length === 1)
+    await t.waitFor(() => assert.ok(rankings.length === 1))
     const board = await leaders()
     assert.deepEqual(rankings[0].leaderboard, board)
     assert.equal(board[0].name, 'Bea')

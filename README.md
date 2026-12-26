@@ -11,7 +11,7 @@ npm ci
 npm run dev
 ```
 
-Open [the match centre](http://127.0.0.1:3000). No separate database installation or AI key is required.
+Open [the match centre](http://127.0.0.1:3000). You can watch the match without an AI key or a separate database installation. See Step 7 to enable chat posting.
 To change the port or host, copy the settings from `.env.example` into your local `.env`. Never commit secrets.
 
 ## Follow a request
@@ -125,6 +125,36 @@ The optional JSON field `event` accepts `wide`, `no-ball`, `free-hit`, `wicket`,
 The returned `eventHit` is true for a hit, false for a miss and null for a pending, void or omitted event.
 Run `npm run db -- predictions` to view the local records.
 
+## Step 7 · Fan chat
+
+Open **Fan chat** below the scorecard in two browser windows. Guests can read the
+latest 50 messages. Log in to send a message of up to 280 characters. Reload the
+second window to check persistence. Inspect local rows with `npm run db -- chat`.
+
+**Local moderation on macOS or Linux.** With Ollama installed, run `npm run ai:local`
+in a separate terminal. It serves models from the ignored `.data/models` directory
+on 127.0.0.1 port 11439. On a fresh checkout, download the model once from another
+terminal with `OLLAMA_HOST=127.0.0.1:11439 ollama pull qwen2.5:0.5b`. Keep Ollama
+running alongside `npm run dev`. Stop each process with Control+C.
+
+**Gemini with Ollama fallback.** Set `AI_PROVIDER=auto` and `GEMINI_API_KEY` in the
+server environment and restart. Only the submitted message text goes to the model.
+Use `AI_PROVIDER=ollama` to keep moderation local. A hosted server needs its own
+reachable Ollama endpoint for fallback. The laptop's loopback address works only
+on the laptop. When both providers are unavailable, chat remains readable and
+posting returns 503. Review the [Gemini generation API](https://ai.google.dev/api/generate-content)
+and [Ollama chat API](https://docs.ollama.com/api/chat) for provider details.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/matches/demo/chat` | Latest 50 messages in ascending ID order. |
+| `POST /api/matches/demo/chat` | Send `{"text":"What a six!"}` with a bearer token. Returns 201 and the saved message. |
+| `/ws?matchId=demo&since=0` | Each accepted message arrives as `{"type":"chat","message":{...}}` alongside the ball stream. |
+
+Abusive messages receive 422. A sixth accepted post within a rolling 10-second
+window would exceed the limit, so the server returns 429. Limits apply per fan
+per match. Like any classifier, a small local model can miss abuse or flag harmless text.
+
 ## Verify changes
 
 - `npm test` checks scoring rules, the API contract, permissions, rollback, restart and ordered history in isolated databases.
@@ -135,14 +165,17 @@ Run `npm run db -- predictions` to view the local records.
   `TEST_AUTH=1 TEST_URL=http://127.0.0.1:37172 npm run test:browser`. Stop the test server with Control+C.
 - Include `TEST_PICKS=1` alongside `TEST_AUTH=1` to verify a saved prediction and a live
   leaderboard update in a separate browser session. Use a fresh test server for this check.
+- Include `TEST_CHAT=1` alongside `TEST_AUTH=1` on a fresh test server to verify live chat,
+  moderation and reconnect history. This check needs a running moderation provider.
 - `npm run build` type-checks the project and creates the production frontend.
 - `npm start` serves that build. Stop the development server first if using the same port.
 
 ## Feature status
 
 The match centre supports accounts, the simulator, a live scoreboard, scorecards, delivery
-history, single-server WebSocket replay, prediction scoring and live rankings. Admin controls
-are available through the API. Chat, AI and multi-server broadcasting are pending.
+history, single-server WebSocket replay, prediction scoring, live rankings and moderated fan chat.
+Admin controls are available through the API. AI commentary, match Q&A and multi-server
+broadcasting are pending.
 
 ## AI usage log
 
@@ -153,3 +186,4 @@ are available through the API. Chat, AI and multi-server broadcasting are pendin
 - Step 5. Codex assisted with WebSocket broadcasts, reconnect handling, responsive scorecards and load tests.
 - Step 6. Codex assisted with prediction locking, scoring, leaderboard updates and multi-browser tests.
 - Step 6 extension. Codex added optional event picks, settlement and tests for free hits and no-balls.
+- Step 7. Codex assisted with match chat, rate limiting, Gemini and Ollama moderation, and chat tests.

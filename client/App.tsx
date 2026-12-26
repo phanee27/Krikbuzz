@@ -1,3 +1,4 @@
+import { FanChat } from './FanChat.tsx'
 import { Account } from './Account.tsx'
 import { Scoreboard } from './Scoreboard.tsx'
 import { Feed, Scorecard } from './MatchPanels.tsx'
@@ -10,7 +11,7 @@ import { PredictionCard, Rankings, usePicks } from './Predictions.tsx'
 import './predictions.css'
 
 export function App() {
-  const { match, status, retry, leaders, boardError, refreshBoard } = useMatch()
+  const { chat, match, status, retry, leaders, boardError, refreshBoard } = useMatch()
   const [user, setUser] = useState<User | null>(null)
   const loginRef = useRef<() => void>(null)
   const score = match?.score
@@ -53,6 +54,13 @@ export function App() {
             <div className="panels">
               <div className="score-column">
                 <Scorecard score={score} />
+                <FanChat
+                  key={'chat-' + user?.id}
+                  chat={chat}
+                  user={user}
+                  connected={status === 'live'}
+                  onLogin={() => loginRef.current?.()}
+                />
                 <Rankings
                   key={user?.id}
                   user={user}

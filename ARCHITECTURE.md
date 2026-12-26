@@ -12,6 +12,8 @@ flowchart LR
   Sim -->|Committed delivery| Hub[WebSocket hub]
   Hub -->|Ordered balls| Browser
   Hub -->|Replay| DB
+  API -->|Chat text| Moderation[Gemini or Ollama]
+  API -->|Committed chat message| Hub
   API --> DB[Database adapter]
   DB -->|Local| PGlite[(PGlite)]
   DB -->|DATABASE_URL supplied| PG[(Hosted PostgreSQL)]
@@ -115,3 +117,22 @@ process. It pings clients to detect dead connections and limits buffering for sl
 At larger scale the first constraints are network bandwidth and per-process connection count.
 Multiple instances would need shared notifications, for example Redis pub/sub, while
 PostgreSQL would continue to supply replay data.
+
+## Fan chat
+
+1. The API authenticates the sender, validates one line of up to 280 characters and
+   checks the last ten seconds of posts in the match. At most five requests per fan
+   can be in progress on one server.
+2. A short rule list catches common explicit abuse. For other text, the moderator asks
+   for a structured allow/block verdict. Gemini failures, timeouts and malformed
+   results fall back to Ollama. A block is final. Without a usable verdict the API
+   rejects the post. No database connection is held during model inference.
+3. Before inserting, a short transaction locks the sender's user row and checks
+   the rolling limit again. Concurrent sends by that fan take turns at this point.
+   The chat index supports checking for a fifth recent message. This limit survives
+   server restarts and works across processes using the same PostgreSQL database.
+4. The hub sends the committed message to sockets subscribed to its match. Chat IDs
+   are independent of delivery sequences. On each connection the browser merges
+   the latest 50 records with WebSocket events and HTTP acknowledgements by ID.
+   This handles a live message arriving during a history fetch. Older messages remain
+   in storage. The UI intentionally shows only the most recent 50.

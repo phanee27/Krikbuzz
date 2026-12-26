@@ -10,10 +10,11 @@ import {
 import { drawOutcome, playBall } from './cricket.ts'
 import type { Database } from './db/database.ts'
 import { leaderboard, settleOver } from './predictions.ts'
+import type { ChatEvent } from '../shared/chat.ts'
 import type { LeaderboardEvent } from '../shared/predictions.ts'
 
 const intervalMs = 2500
-export type Publish = (event: LiveBall | LeaderboardEvent) => void
+export type Publish = (event: LiveBall | LeaderboardEvent | ChatEvent) => void
 type MatchRow = { last_seq: number; score: Score | null; wait_ms: number }
 type StoredBall = Delivery & {
   matchId: string
