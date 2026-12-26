@@ -27,6 +27,8 @@ test('account and role contract', async (t) => {
   const bearer = (token: string) => ({ Authorization: 'Bearer ' + token })
   const me = (token: string) => fetch(api + '/auth/me', { headers: bearer(token) })
   const stats = (token: string) => fetch(api + '/admin/stats', { headers: bearer(token) })
+  const simulate = (token?: string) =>
+    fetch(api + '/matches/demo/simulate', { method: 'POST', headers: token ? bearer(token) : {} })
 
   await t.test('rejects malformed requests and invalid registration data', async () => {
     for (const values of [
@@ -59,6 +61,8 @@ test('account and role contract', async (t) => {
     assert.equal((await post('signup', { ...signup, email: 'fan@example.com' })).status, 409)
     assert.equal((await fetch(api + '/admin/stats')).status, 401)
     assert.equal((await stats(token)).status, 403)
+    assert.equal((await simulate()).status, 401)
+    assert.equal((await simulate(token)).status, 403)
     assert.equal((await me('invalid')).status, 401)
     await assert.rejects(provisionAdmin(db, credentials.email, credentials.password), /conflict/)
     assert.equal((await stats(token)).status, 403)
@@ -111,8 +115,12 @@ test('account and role contract', async (t) => {
       const account = await response.json()
       assert.equal(account.user.role, 'admin')
       assert.deepEqual(await (await stats(account.token)).json(), { fans: 1 })
+      const delivery = await simulate(account.token)
+      assert.equal(delivery.status, 200)
+      assert.equal((await delivery.json()).ball.seq, 1)
       await db.query("UPDATE users SET role = 'fan' WHERE id = $1", [account.user.id])
       assert.equal((await stats(account.token)).status, 403)
+      assert.equal((await simulate(account.token)).status, 403)
       await db.query("UPDATE sessions SET expires_at = now() - interval '1 second'")
       assert.equal((await me(account.token)).status, 401)
     },

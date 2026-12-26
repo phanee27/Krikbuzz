@@ -1,6 +1,7 @@
 import express, { type ErrorRequestHandler } from 'express'
 import type { Database } from './db/database.ts'
 import { authRoutes, HttpError, requireAdmin } from './auth.ts'
+import { matchRoutes } from './matches.ts'
 
 // Keep the API independent of the port and the frontend so tests can start it in isolation.
 export function createApp(db: Database) {
@@ -8,6 +9,7 @@ export function createApp(db: Database) {
   app.disable('x-powered-by')
   app.use('/api', express.json({ limit: '16kb' }))
   app.use('/api/auth', authRoutes(db))
+  app.use('/api/matches', matchRoutes(db))
 
   app.get('/api/admin/stats', async (req, res) => {
     await requireAdmin(db, req)
@@ -21,19 +23,13 @@ export function createApp(db: Database) {
     res.json({ status: 'ok' })
   })
 
-  app.get('/api/matches', async (_req, res) => {
-    const matches = await db.query(
-      'SELECT id, name, status, last_seq AS seq, score FROM matches ORDER BY id',
-    )
-    res.json({ matches })
-  })
-
   // Unknown API routes must never return the React page.
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Unknown API endpoint' })
   })
 
-  const handleError: ErrorRequestHandler = (error, _req, res, _next) => {
+  const handleError: ErrorRequestHandler = (error, _req, res, next) => {
+    if (res.headersSent || res.destroyed) return next(error)
     if (error instanceof HttpError) {
       res.status(error.status).json({ error: error.message })
       return

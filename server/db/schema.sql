@@ -25,6 +25,9 @@ CREATE TABLE IF NOT EXISTS matches (
   score jsonb
 );
 
+-- Also upgrade existing local databases created before the simulator.
+ALTER TABLE matches ADD COLUMN IF NOT EXISTS next_ball_at timestamptz NOT NULL DEFAULT now();
+
 -- seq counts ALL deliveries, including wides and no-balls. It never resets.
 -- innings is a running counter across repeated games under the demo ID.
 CREATE TABLE IF NOT EXISTS balls (

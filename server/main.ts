@@ -3,6 +3,7 @@ import express from 'express'
 import { createApp } from './app.ts'
 import { openDatabase } from './db/database.ts'
 import { provisionAdmin } from './auth.ts'
+import { startSimulator } from './simulator.ts'
 
 const host = process.env.HOST || '127.0.0.1'
 const port = Number(process.env.PORT || 3000)
@@ -28,12 +29,15 @@ if (process.argv.includes('--production')) {
   closeVite = () => vite.close()
 }
 
+let stopSimulator: (() => Promise<void>) | undefined
 server.listen(port, host, () => {
+  stopSimulator = startSimulator(db)
   console.log(`Krikbuzz Live is running at http://${host}:${port}`)
 })
 
 async function shutdown() {
   const stopped = new Promise<void>((resolve) => server.close(() => resolve()))
+  await stopSimulator?.()
   await closeVite?.()
   await stopped
   await db.close()

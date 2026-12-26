@@ -24,8 +24,8 @@ To change the port or host, copy the settings from `.env.example` into your loca
 ## Step 2 · Inspect the database
 
 With the app running, open [the match list](http://127.0.0.1:3000/api/matches).
-The server reads the India vs Australia fixture from PostgreSQL. The initial status is
-`scheduled`, with sequence 0 and a null score until the simulator delivers the first ball.
+The server reads the India vs Australia fixture from PostgreSQL. The first delivery
+changes the fixture from `scheduled` to `live` automatically.
 
 When `DATABASE_URL` is empty, PGlite stores PostgreSQL data in `.data/postgres`.
 Run one local server at a time. Stop it with Control+C. The data persists across restarts.
@@ -68,9 +68,27 @@ To create an admin for local testing, set both `ADMIN_EMAIL` and `ADMIN_PASSWORD
 credentials. Startup refuses to convert a fan or overwrite a different password. Removing these
 settings later leaves the database account intact. No admin credentials ship with the repository.
 
+## Step 4 · Follow the simulator
+
+The server generates a delivery about every 2.5 seconds, even with no browser open.
+Refresh [the match list](http://127.0.0.1:3000/api/matches) to see the latest `seq` and
+`score`. Use `npm run db -- balls` in a second terminal for the latest 25 deliveries.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/matches` | The current scorecard, player stats, innings, chase target and last result. |
+| `GET /api/matches/demo/balls?since=5` | A `balls` array with every delivery after sequence 5 in ascending order. |
+| `POST /api/matches/demo/simulate` | One extra delivery and the updated scorecard. Requires an admin bearer token. |
+
+The simulation uses illustrative lineups, weighted outcomes, one-run wides and no-balls,
+and bowled dismissals. Only legal deliveries advance overs and the simulator's balls-faced
+count. A no-ball grants a free hit. Five bowlers rotate through 20 overs. India bats first,
+Australia chases, and a tie stands. The next delivery after a result starts a new game.
+`score.lastResult` keeps the previous outcome available after the restart.
+
 ## Verify changes
 
-- `npm test` checks the API contract, constraints, rollback and persistence in isolated databases.
+- `npm test` checks scoring rules, the API contract, permissions, rollback, restart and ordered history in isolated databases.
 - `npm run test:browser` checks screen sizes, connection failure and keyboard recovery with Google Chrome. Start the server first. Set `TEST_URL` to target a different address.
 - For browser tests that create a temporary account, start a separate server with
   `DATABASE_URL='' PGLITE_DIR='memory://' PORT=37172 npm run dev`. In another terminal, run
@@ -81,11 +99,12 @@ settings later leaves the database account intact. No admin credentials ship wit
 ## Feature status
 
 The match centre supports account creation, login, logout and database health checks.
-The match list and admin stats are available through the API.
-Simulation, WebSocket replay, prediction scoring, chat and AI are pending.
+The simulator, scorecard, delivery history and admin controls are available through the API.
+The live scoreboard UI, WebSocket replay, prediction scoring, chat and AI are pending.
 
 ## AI usage log
 
 - Step 1. Codex assisted with project scaffolding, the match centre empty state, the health endpoint, tests and documentation.
 - Step 2. Codex assisted with PostgreSQL setup, schema design, match listing and persistence tests.
 - Step 3. Codex assisted with authentication, account forms, session handling, role checks and tests.
+- Step 4. Codex assisted with scoring, automatic deliveries, match history, access checks and replay tests.

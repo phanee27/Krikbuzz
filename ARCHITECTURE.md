@@ -5,7 +5,10 @@
 ```mermaid
 flowchart LR
   Browser[React] -->|GET /api/health| API[Express]
-  Client[API client] -->|GET /api/matches| API
+  Client[API client] -->|Match list and delivery history| API
+  API -->|Admin delivery| Sim[Simulator]
+  Timer[2.5 second timer] --> Sim
+  Sim --> DB
   API --> DB[Database adapter]
   DB -->|Local| PGlite[(PGlite)]
   DB -->|DATABASE_URL supplied| PG[(Hosted PostgreSQL)]
@@ -42,13 +45,27 @@ Hosted PostgreSQL lets multiple processes share a single source of match data.
 
 A wide followed by a four can produce two records for over 1, ball 1. They have distinct sequences,
 for example 1 and 2. A client that saw the wide can later request sequences greater than 1.
-The primary key on `(match_id, seq)` supports this ordered lookup. The planned simulator will
-keep incrementing the innings number across repeated games under the same demo ID.
+The primary key on `(match_id, seq)` supports this ordered lookup. The simulator keeps
+incrementing the innings number across repeated games under the same demo ID. Odd innings
+are India batting and even innings are Australia chasing.
+
+The history endpoint captures the latest committed sequence before reading the first page.
+It streams one JSON array in batches of 256 deliveries through that sequence, so new writes
+cannot extend a response indefinitely. Each event includes its delivery time in Unix milliseconds.
+
+## Scoring
+
+`playBall` takes the previous score and a drawn outcome. It returns the event and the next
+score without changing the previous state. A completed over swaps the batters' ends. A single
+on ball six swaps them twice, so the same batter faces the next over. Run rate uses
+`6 × runs / legalBalls`. For example, 1.1 overs represents seven legal balls.
 
 ## Write consistency
 
-The next simulator step will lock the match row, append one delivery and update the current score
-in a single transaction. If either write fails, both roll back. This saves space compared with copying
+The simulator locks the match row, appends one delivery and updates the current score
+in a single transaction. The next delivery time is stored on the same row. A concurrent timer
+checks that deadline under the lock, while a manual admin request can bypass the wait.
+If either write fails, both roll back. This saves space compared with copying
 the full scorecard into each delivery. Reconstructing an earlier score requires replaying deliveries.
 The database enforces uniqueness. The application still needs to enforce timing rules such as locking
 predictions when an over starts.
