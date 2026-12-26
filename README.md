@@ -37,6 +37,15 @@ On startup, [database.ts](server/db/database.ts) runs [schema.sql](server/db/sch
 in a transaction. The script creates missing tables and inserts the demo fixture only
 if it is absent. See [the data model](ARCHITECTURE.md) for the key constraints.
 
+### View local rows in the VS Code terminal
+
+Run `npm run db` for table counts or `npm run db -- users` to see registered accounts.
+Replace `users` with `sessions`, `matches`, `balls`, `predictions` or `chat` to inspect another table.
+The command reads up to 25 rows from a temporary copy of the local PGlite directory and
+deletes the copy afterwards. Password and session hashes are excluded. Run it again to refresh.
+If the server is writing during the copy, the newest changes may be missing. For a consistent
+view, stop the server with Control+C before inspecting. This command never connects to a hosted database.
+
 ## Step 3 · Accounts and permissions
 
 Choose **Sign up** in the header. Enter a display name, email address and a password of
