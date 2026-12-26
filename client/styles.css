@@ -1,0 +1,76 @@
+@import 'tailwindcss';
+@import '@fontsource/barlow-condensed/latin-700.css';
+
+@font-face {
+  font-family: Inter;
+  src: url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@theme {
+  --font-sans: Inter, system-ui, sans-serif;
+  --font-display: 'Barlow Condensed', sans-serif;
+  --color-navy: #081732;
+  --color-lime: #bafb5e;
+}
+
+body {
+  background: #f3f6fb;
+  color: var(--color-navy);
+}
+
+.container-width {
+  width: min(1120px, 92%);
+  margin-inline: auto;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ffd084;
+}
+.status-dot[data-status='online'] {
+  background: var(--color-lime);
+}
+.status-dot[data-status='offline'] {
+  background: #ff817e;
+}
+
+.stadium {
+  background:
+    linear-gradient(180deg, #0e2150 43%, transparent 66%),
+    url('/stadium.svg') 74% bottom / auto 56% no-repeat,
+    #0e2150;
+  min-height: 540px;
+}
+
+@media (min-width: 40rem) {
+  .stadium {
+    min-height: 0;
+    background:
+      linear-gradient(90deg, #091a41 0%, #0e2150f5 27%, transparent 72%),
+      url('/stadium.svg') 68% bottom / cover no-repeat;
+  }
+}
+
+@media (max-width: 23.5rem) {
+  .stadium h2 {
+    font-size: 11vw;
+  }
+}
+
+@media (40rem <= width < 60rem) {
+  .stadium {
+    background:
+      linear-gradient(90deg, #091a41 0%, #0e2150ed 42%, transparent 80%),
+      url('/stadium.svg') 62% bottom / cover no-repeat;
+  }
+  .stadium h2 {
+    font-size: 6.4vw;
+  }
+  .stadium p {
+    max-width: 39vw;
+  }
+}

@@ -1,15 +1,14 @@
 {
   "compilerOptions": {
     "target": "ES2023",
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "types": ["node", "vite/client"],
+    "module": "NodeNext",
     "jsx": "react-jsx",
     "strict": true,
+    "types": ["node", "vite/client"],
     "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
     "noEmit": true,
-    "skipLibCheck": true,
-    "erasableSyntaxOnly": true
+    "skipLibCheck": true
   },
-  "include": ["client", "server", "shared", "tests", "vite.config.ts"]
+  "include": ["client", "server", "tests", "vite.config.ts"]
 }
