@@ -11,10 +11,11 @@ import { drawOutcome, playBall } from './cricket.ts'
 import type { Database } from './db/database.ts'
 import { leaderboard, settleOver } from './predictions.ts'
 import type { ChatEvent } from '../shared/chat.ts'
+import { describe, type InsightEvent } from '../shared/insights.ts'
 import type { LeaderboardEvent } from '../shared/predictions.ts'
 
 const intervalMs = 2500
-export type Publish = (event: LiveBall | LeaderboardEvent | ChatEvent) => void
+export type Publish = (event: LiveBall | LeaderboardEvent | ChatEvent | InsightEvent) => void
 type MatchRow = { last_seq: number; score: Score | null; wait_ms: number }
 type StoredBall = Delivery & {
   matchId: string
@@ -27,7 +28,13 @@ const ballFields = `match_id AS "matchId", seq, innings, over_no AS "over", ball
   batter, bowler, outcome, commentary, floor(extract(epoch FROM delivered_at) * 1000)::float8 AS time`
 
 function toBall(row: StoredBall): Ball {
-  return { type: 'ball', ...row, ...deliveryFacts(row.outcome) }
+  return {
+    type: 'ball',
+    ...row,
+    commentary: row.commentary ?? describe(row.outcome),
+    aiCommentary: !!row.commentary,
+    ...deliveryFacts(row.outcome),
+  }
 }
 
 // Use the same event shape for a new delivery and a historical one.

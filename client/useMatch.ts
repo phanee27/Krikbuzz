@@ -1,3 +1,4 @@
+import type { Summary, Commentary, InsightEvent } from '../shared/insights.ts'
 import { useEffect, useRef, useState } from 'react'
 import type { Ball, Score, Snapshot } from '../shared/cricket.ts'
 import type { Leader, LeaderboardEvent } from '../shared/predictions.ts'
@@ -7,6 +8,7 @@ import type { ChatEvent } from '../shared/chat.ts'
 
 export function useMatch() {
   const chat = useChat()
+  const [summary, setSummary] = useState<Summary | null>(null)
   const [match, setMatch] = useState<Snapshot | null>(null)
   const [status, setStatus] = useState<'loading' | 'live' | 'offline'>('loading')
   const retry = useRef(() => {})
@@ -39,6 +41,30 @@ export function useMatch() {
     let connecting = false
     let pending: Ball[] = []
     let lastRanking = 0
+    // Commentary can arrive while the corresponding ball is still in replay.
+    const lines = new Map<number, string>()
+    function annotated(ball: Ball) {
+      const commentary = lines.get(ball.seq)
+      return commentary ? { ...ball, commentary, aiCommentary: true } : ball
+    }
+    function mergeInsights(updates: Commentary[], recap?: Summary | null) {
+      if (recap) setSummary((old) => (!old || old.innings < recap.innings ? recap : old))
+      if (!updates.length) return
+      for (const item of updates) lines.set(item.seq, item.commentary)
+      setMatch((current) => (current ? { ...current, balls: current.balls.map(annotated) } : null))
+    }
+    async function syncInsights(ws: WebSocket) {
+      try {
+        const response = await fetch('/api/matches/demo/insights', {
+          signal: AbortSignal.timeout(5000),
+        })
+        if (!response.ok) return
+        const data = await response.json()
+        if (!stopped && ws === socket) mergeInsights(data.lines, data.summary)
+      } catch {
+        // Keep the delivery descriptions from the replay until the next reconnect.
+      }
+    }
 
     function reconnect() {
       if (stopped) return
@@ -79,11 +105,15 @@ export function useMatch() {
           setStatus('live')
           void refreshBoard()
           void chat.refresh()
+          void syncInsights(ws)
           watchdog()
         }
         ws.onmessage = ({ data }) => {
           if (stopped || cursor === undefined) return
-          const event: (Ball & { score?: Score }) | LeaderboardEvent | ChatEvent = JSON.parse(data)
+          const event: (Ball & { score?: Score }) | LeaderboardEvent | ChatEvent | InsightEvent =
+            JSON.parse(data)
+          if (event.type === 'summary') return mergeInsights([], event.summary)
+          if (event.type === 'commentary') return mergeInsights([event])
           if (event.type === 'chat') {
             chat.merge([event.message])
             return
@@ -107,7 +137,8 @@ export function useMatch() {
           if (pending.length > 256) pending.shift()
           // A replay ends with an authoritative scorecard. Apply the whole batch together.
           if (score) {
-            const batch = pending
+            for (const seq of lines.keys()) if (seq <= ball.seq - 256) lines.delete(seq)
+            const batch = pending.map(annotated)
             pending = []
             setMatch((current) => ({
               seq: ball.seq,
@@ -121,6 +152,8 @@ export function useMatch() {
           if (event.code === 1008) {
             cursor = undefined
             lastRanking = 0
+            lines.clear()
+            setSummary(null)
             pending = []
           }
           reconnect()
@@ -149,5 +182,14 @@ export function useMatch() {
     }
   }, [])
 
-  return { chat, match, status, retry: () => retry.current(), leaders, boardError, refreshBoard }
+  return {
+    chat,
+    summary,
+    match,
+    status,
+    retry: () => retry.current(),
+    leaders,
+    boardError,
+    refreshBoard,
+  }
 }

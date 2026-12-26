@@ -75,3 +75,10 @@ CREATE INDEX IF NOT EXISTS chat_rate_limit ON chat (match_id, user_id, sent_at);
 
 INSERT INTO matches (id, name) VALUES ('demo', 'India vs Australia')
 ON CONFLICT (id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS innings_summaries (
+  match_id text NOT NULL REFERENCES matches(id),
+  innings integer NOT NULL CHECK (innings > 0),
+  summary jsonb NOT NULL,
+  PRIMARY KEY (match_id, innings)
+);

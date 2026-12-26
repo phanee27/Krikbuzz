@@ -31,7 +31,8 @@ export type Ball = Delivery &
     matchId: string
     seq: number
     time: number
-    commentary: string | null
+    commentary: string
+    aiCommentary: boolean
   }
 
 export type Innings = {

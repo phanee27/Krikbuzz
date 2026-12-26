@@ -54,6 +54,37 @@ try {
   await page.getByRole('button', { name: 'Retry' }).press('Enter')
   await live.waitFor()
 
+  if (process.env.TEST_INSIGHTS === '1') {
+    const ask = page.getByRole('region', { name: 'Ask the match' })
+    await page.setViewportSize({ width: 320, height: 740 })
+    await ask.getByRole('button', { name: 'Top scorer' }).click()
+    await ask.getByText(/AI · Scorecard through delivery/).waitFor({ timeout: 16000 })
+    await ask.getByText(/Top scorer:|No batter has scored/).waitFor()
+    await page.locator('.delivery .sr-only').first().waitFor({ timeout: 16000 })
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    if (process.env.SCREENSHOT_DIR) {
+      await ask.screenshot({ path: process.env.SCREENSHOT_DIR + '/insights-mobile.png' })
+      await page.setViewportSize({ width: 1280, height: 1020 })
+      await page.screenshot({
+        path: process.env.SCREENSHOT_DIR + '/insights-desktop.png',
+        fullPage: true,
+      })
+    }
+    const input = ask.getByLabel('Match question')
+    await input.fill('Who will win tomorrow?')
+    await input.press('Enter')
+    await ask.getByText(/can’t answer/).waitFor()
+    await input.fill('What is the score?')
+    await input.press('Enter')
+    await ask.getByText(/AI · Scorecard through delivery/).waitFor({ timeout: 16000 })
+    await ask.getByText(/(India|Australia) [0-9]+\/[0-9]+ in/).waitFor()
+    await page.reload()
+    await page.locator('.delivery .sr-only').first().waitFor()
+    console.log(
+      'Passed live AI commentary, score lookup, refusal, mobile layout and reload checks.',
+    )
+  }
+
   // Only run account creation against a dedicated test database.
   if (process.env.TEST_AUTH === '1') {
     const email = `test-${crypto.randomUUID()}@example.com`

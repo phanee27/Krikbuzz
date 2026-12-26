@@ -11,7 +11,7 @@ npm ci
 npm run dev
 ```
 
-Open [the match centre](http://127.0.0.1:3000). You can watch the match without an AI key or a separate database installation. See Step 7 to enable chat posting.
+Open [the match centre](http://127.0.0.1:3000). You can watch the match without an AI key or a separate database installation. See Step 7 to enable chat posting and AI features.
 To change the port or host, copy the settings from `.env.example` into your local `.env`. Never commit secrets.
 
 ## Follow a request
@@ -40,7 +40,7 @@ if it is absent. See [the data model](ARCHITECTURE.md) for the key constraints.
 ### View local rows in the VS Code terminal
 
 Run `npm run db` for table counts or `npm run db -- users` to see registered accounts.
-Replace `users` with `sessions`, `matches`, `balls`, `predictions` or `chat` to inspect another table.
+Replace `users` with `sessions`, `matches`, `balls`, `predictions`, `summaries` or `chat` to inspect another table.
 The command reads up to 25 rows from a temporary copy of the local PGlite directory and
 deletes the copy afterwards. Password and session hashes are excluded. Run it again to refresh.
 If the server is writing during the copy, the newest changes may be missing. For a consistent
@@ -90,8 +90,8 @@ Australia chases, and a tie stands. The next delivery after a result starts a ne
 
 Open the match centre in two tabs. Scores, batter and bowler figures and the current over
 update together. Choose **Full scorecard** to inspect all players and switch innings during
-the chase. Filter the feed by boundaries or wickets. Commentary currently describes recorded
-outcomes using text templates.
+the chase. Filter the feed by boundaries or wickets. Each delivery appears immediately with an outcome description.
+A sparkle marks AI commentary when it arrives.
 
 The first page load retrieves up to 256 recent deliveries. The browser keeps the last score
 visible when offline and automatically reconnects with its cursor. To inspect the protocol,
@@ -138,7 +138,7 @@ terminal with `OLLAMA_HOST=127.0.0.1:11439 ollama pull qwen2.5:0.5b`. Keep Ollam
 running alongside `npm run dev`. Stop each process with Control+C.
 
 **Gemini with Ollama fallback.** Set `AI_PROVIDER=auto` and `GEMINI_API_KEY` in the
-server environment and restart. Only the submitted message text goes to the model.
+server environment and restart. For moderation, only the submitted message text goes to the model.
 Use `AI_PROVIDER=ollama` to keep moderation local. A hosted server needs its own
 reachable Ollama endpoint for fallback. The laptop's loopback address works only
 on the laptop. When both providers are unavailable, chat remains readable and
@@ -155,6 +155,36 @@ Abusive messages receive 422. A sixth accepted post within a rolling 10-second
 window would exceed the limit, so the server returns 429. Limits apply per fan
 per match. Like any classifier, a small local model can miss abuse or flag harmless text.
 
+## Step 8 · Commentary, questions and innings recaps
+
+Start the model as described in Step 7 and run `npm run dev`. The same provider settings
+apply to all four AI tasks. With `AI_PROVIDER=auto`, the server tries Gemini when a key
+is configured and falls back to a reachable Ollama server. To use the project’s local
+model exclusively, set `AI_PROVIDER=ollama`.
+
+- **Ball by ball** updates the score first. The model composes a short line from phrases
+  compatible with that delivery. Use `npm run db -- balls` to inspect saved commentary.
+- **Ask the match** is public. Select a suggestion or type a question such as “Who is the
+  top scorer?”, “How many sixes has Kohli hit?”, “What happened in the last over?” or
+  “Who is on strike?”. The number under each answer identifies the last delivery included.
+  A match-wide top scorer includes both innings during a chase. Add “in this innings”
+  to restrict the comparison. Ties show every leader.
+- **Last innings** appears after an innings finishes. Its three highlights cover batting,
+  bowling and the target or result. Run `npm run db -- summaries` to see stored recaps.
+
+Send JSON such as `{"question":"Who has taken the most wickets?"}` to
+`POST /api/matches/demo/ask`. The response includes `answer`, `seq` and `ai`. Unknown
+matches return 404. Empty questions and questions longer than 240 characters return 400.
+The question handler recognizes a limited English cricket vocabulary. It may decline
+unfamiliar phrasing. Questions about future outcomes, weather or outside records receive
+a refusal. Supported questions and verified match facts go to the configured model.
+
+The score, recorded outcomes, supported statistics and recaps remain available if both
+models fail. The UI marks only successful AI responses. On reconnect,
+`GET /api/matches/demo/insights` restores recent commentary and the latest recap.
+The demo runs continuously. At one delivery every 2.5 seconds, commentary alone can
+use about 34,560 model requests per day. Check the hosting quota before enabling a paid key.
+
 ## Verify changes
 
 - `npm test` checks scoring rules, the API contract, permissions, rollback, restart and ordered history in isolated databases.
@@ -167,6 +197,8 @@ per match. Like any classifier, a small local model can miss abuse or flag harml
   leaderboard update in a separate browser session. Use a fresh test server for this check.
 - Include `TEST_CHAT=1` alongside `TEST_AUTH=1` on a fresh test server to verify live chat,
   moderation and reconnect history. This check needs a running moderation provider.
+- Use `TEST_INSIGHTS=1 npm run test:browser` with a working model to check commentary,
+  questions, refusal and reload in Chrome. API tests use isolated model responses.
 - `npm run build` type-checks the project and creates the production frontend.
 - `npm start` serves that build. Stop the development server first if using the same port.
 
@@ -174,8 +206,8 @@ per match. Like any classifier, a small local model can miss abuse or flag harml
 
 The match centre supports accounts, the simulator, a live scoreboard, scorecards, delivery
 history, single-server WebSocket replay, prediction scoring, live rankings and moderated fan chat.
-Admin controls are available through the API. AI commentary, match Q&A and multi-server
-broadcasting are pending.
+It also includes constrained AI commentary, match questions and three-highlight innings recaps.
+Admin controls are available through the API. Multi-server broadcasting is pending.
 
 ## AI usage log
 
@@ -187,3 +219,4 @@ broadcasting are pending.
 - Step 6. Codex assisted with prediction locking, scoring, leaderboard updates and multi-browser tests.
 - Step 6 extension. Codex added optional event picks, settlement and tests for free hits and no-balls.
 - Step 7. Codex assisted with match chat, rate limiting, Gemini and Ollama moderation, and chat tests.
+- Step 8. Codex assisted with structured model output, nonblocking commentary, score-based answers, innings summaries and model failure tests.

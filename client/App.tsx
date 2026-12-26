@@ -1,3 +1,4 @@
+import { AskMatch, Recap } from './MatchInsights.tsx'
 import { FanChat } from './FanChat.tsx'
 import { Account } from './Account.tsx'
 import { Scoreboard } from './Scoreboard.tsx'
@@ -11,7 +12,7 @@ import { PredictionCard, Rankings, usePicks } from './Predictions.tsx'
 import './predictions.css'
 
 export function App() {
-  const { chat, match, status, retry, leaders, boardError, refreshBoard } = useMatch()
+  const { chat, summary, match, status, retry, leaders, boardError, refreshBoard } = useMatch()
   const [user, setUser] = useState<User | null>(null)
   const loginRef = useRef<() => void>(null)
   const score = match?.score
@@ -70,7 +71,11 @@ export function App() {
                   retry={refreshBoard}
                 />
               </div>
-              <Feed balls={match.balls} innings={score.innings} key={score.innings} />
+              <div className="score-column">
+                <AskMatch connected={status === 'live'} chasing={score.target !== null} />
+                {summary && <Recap summary={summary} />}
+                <Feed balls={match.balls} innings={score.innings} key={score.innings} />
+              </div>
             </div>
             {score.lastResult && (
               <p className="mt-6 text-sm text-slate-600">Last result · {score.lastResult}</p>

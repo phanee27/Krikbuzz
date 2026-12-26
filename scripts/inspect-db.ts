@@ -9,8 +9,9 @@ const views = {
   sessions: `SELECT u.name, s.expires_at, s.expires_at > now() AS unexpired
              FROM sessions s JOIN users u ON u.id = s.user_id ORDER BY s.expires_at DESC`,
   matches: 'SELECT id, name, status, last_seq FROM matches ORDER BY id',
-  balls: `SELECT match_id, seq, innings, over_no, ball_no, batter, bowler, outcome
+  balls: `SELECT match_id, seq, innings, over_no, ball_no, batter, bowler, outcome, commentary
           FROM balls ORDER BY delivered_at DESC`,
+  summaries: 'SELECT match_id, innings, summary::text FROM innings_summaries ORDER BY innings DESC',
   predictions: `SELECT match_id, innings, over_no, user_id, bucket, event_pick, event_hit, actual_runs, points, voided
                 FROM predictions ORDER BY innings DESC, over_no DESC`,
   chat: 'SELECT match_id, user_id, body, sent_at FROM chat ORDER BY id DESC',

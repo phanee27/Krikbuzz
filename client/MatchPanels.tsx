@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronDown, ChevronUp, ListFilter, Zap } from 'lucide-react'
+import { ChevronDown, ChevronUp, ListFilter, Sparkles, Zap } from 'lucide-react'
 import type { Ball, Score } from '../shared/cricket.ts'
 import { BallBadge } from './Scoreboard.tsx'
 
@@ -134,17 +134,6 @@ export function Scorecard({ score }: { score: Score }) {
   )
 }
 
-function describe(ball: Ball) {
-  if (ball.commentary) return ball.commentary
-  if (ball.wicket) return 'OUT! Bowled.'
-  if (ball.outcome === 'Nb') return 'No-ball. One extra.'
-  if (ball.outcome === 'Wd') return 'Wide. One extra.'
-  if (ball.runs === 6) return 'SIX! Over the rope.'
-  if (ball.runs === 4) return 'FOUR! A boundary.'
-  if (ball.runs === 0) return 'No run.'
-  return ball.runs === 1 ? 'One run.' : ball.runs + ' runs.'
-}
-
 export function Feed({ balls, innings }: { balls: Ball[]; innings: number }) {
   const [filter, setFilter] = useState('all')
   const [limit, setLimit] = useState(8)
@@ -194,7 +183,15 @@ export function Feed({ balls, innings }: { balls: Ball[]; innings: number }) {
               <b>
                 {ball.bowler} to {ball.batter}
               </b>
-              <p>{describe(ball)}</p>
+              <p>
+                {ball.aiCommentary && (
+                  <span title="AI commentary">
+                    <Sparkles className="mr-1 inline text-violet-700" size={13} />
+                    <span className="sr-only">AI commentary. </span>
+                  </span>
+                )}
+                {ball.commentary}
+              </p>
             </div>
           </li>
         ))}
