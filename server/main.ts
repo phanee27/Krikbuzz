@@ -1,11 +1,17 @@
 import { createServer } from 'node:http'
 import express from 'express'
 import { createApp } from './app.ts'
+import { openDatabase } from './db/database.ts'
 
 const host = process.env.HOST || '127.0.0.1'
 const port = Number(process.env.PORT || 3000)
-const app = createApp()
+const db = await openDatabase(process.env.DATABASE_URL)
+console.log(
+  process.env.DATABASE_URL ? 'Connected to PostgreSQL' : 'Local PostgreSQL ready (PGlite)',
+)
+const app = createApp(db)
 const server = createServer(app)
+let closeVite: (() => Promise<void>) | undefined
 
 if (process.argv.includes('--production')) {
   app.use(express.static('dist'))
@@ -14,11 +20,21 @@ if (process.argv.includes('--production')) {
   const { createServer: createViteServer } = await import('vite')
   const vite = await createViteServer({
     configLoader: 'native',
-    server: { middlewareMode: true, hmr: { server } },
+    server: { middlewareMode: true, ws: { server } },
   })
   app.use(vite.middlewares)
+  closeVite = () => vite.close()
 }
 
 server.listen(port, host, () => {
   console.log(`Krikbuzz Live is running at http://${host}:${port}`)
 })
+
+async function shutdown() {
+  const stopped = new Promise<void>((resolve) => server.close(() => resolve()))
+  await closeVite?.()
+  await stopped
+  await db.close()
+}
+process.once('SIGINT', shutdown)
+process.once('SIGTERM', shutdown)
