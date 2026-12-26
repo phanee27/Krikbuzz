@@ -1,30 +1,12 @@
-import { useEffect, useState } from 'react'
 import { Account } from './Account.tsx'
-
-const messages = {
-  checking: 'Checking server…',
-  online: 'Server online',
-  offline: 'Server unreachable',
-}
+import { Scoreboard } from './Scoreboard.tsx'
+import { Feed, Scorecard } from './MatchPanels.tsx'
+import { useMatch } from './useMatch.ts'
+import { RefreshCw } from 'lucide-react'
 
 export function App() {
-  const [status, setStatus] = useState<keyof typeof messages>('checking')
-
-  async function checkHealth() {
-    setStatus('checking')
-    try {
-      const response = await fetch('/api/health', { signal: AbortSignal.timeout(5000) })
-      const healthy = response.ok && (await response.json()).status === 'ok'
-      setStatus(healthy ? 'online' : 'offline')
-    } catch {
-      setStatus('offline')
-    }
-  }
-
-  useEffect(() => {
-    void checkHealth()
-  }, [])
-
+  const { match, status, retry } = useMatch()
+  const score = match?.score
   return (
     <>
       <header className="bg-navy text-white">
@@ -38,52 +20,34 @@ export function App() {
           <Account />
         </div>
       </header>
-      <main className="container-width py-8 sm:py-14">
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
-          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Match centre</h1>
-          <div
-            className="flex items-center gap-2 text-xs font-medium text-slate-600 sm:text-sm"
-            role="status"
-          >
-            <span className="status-dot" data-status={status} />
-            {messages[status]}
-          </div>
-        </div>
-        <section className="stadium rounded-3xl text-white" aria-labelledby="match-status">
-          <div className="px-7 pt-10 sm:px-12 sm:py-24 lg:px-16">
-            <h2
-              id="match-status"
-              className="font-display text-5xl font-bold uppercase sm:text-6xl lg:text-7xl"
-            >
-              {status === 'offline' ? 'Connection lost' : 'Before the toss'}
-            </h2>
-            <p className="mt-4 max-w-80 text-[15px] leading-relaxed text-blue-100 sm:text-base">
-              {status === 'offline'
-                ? 'We couldn’t reach the match server. Check your connection and try again.'
-                : 'The score and ball-by-ball commentary will appear here when play begins.'}
-            </p>
-            <button
-              className="mt-7 flex min-h-12 items-center gap-2 rounded-full bg-lime px-6 text-sm font-bold text-navy hover:bg-white focus-visible:outline-3 focus-visible:outline-offset-4 focus-visible:outline-white disabled:opacity-70"
-              disabled={status === 'checking'}
-              onClick={checkHealth}
-            >
-              <svg
-                aria-hidden="true"
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M21 10A9 9 0 1 0 19 18M21 4v6h-6" />
-              </svg>
-              {status === 'offline' ? 'Try again' : 'Check connection'}
+      <main className="container-width">
+        <h1 className="sr-only">India vs Australia · T20 match centre</h1>
+        {status === 'offline' && (
+          <div className="offline" role="alert">
+            <span>Connection lost. Reconnecting…</span>
+            <button onClick={retry}>
+              <RefreshCw size={14} /> Retry
             </button>
           </div>
-        </section>
+        )}
+        {match && score ? (
+          <>
+            <Scoreboard score={score} last={match.balls.at(-1)} connected={status === 'live'} />
+            <div className="panels">
+              <Scorecard score={score} />
+              <Feed balls={match.balls} innings={score.innings} key={score.innings} />
+            </div>
+            {score.lastResult && (
+              <p className="mt-6 text-sm text-slate-600">Last result · {score.lastResult}</p>
+            )}
+          </>
+        ) : (
+          status !== 'offline' && (
+            <div role="status" className="stadium loading">
+              {match ? 'Waiting for the first ball…' : 'Loading match…'}
+            </div>
+          )
+        )}
       </main>
     </>
   )

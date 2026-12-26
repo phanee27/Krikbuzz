@@ -76,3 +76,6 @@ export type Score = Innings & {
   result: string | null
   lastResult: string | null
 }
+
+export type LiveBall = Ball & { score: Score }
+export type Snapshot = { seq: number; score: Score | null; balls: Ball[] }

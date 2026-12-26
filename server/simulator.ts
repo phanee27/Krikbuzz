@@ -1,9 +1,16 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import { deliveryFacts, type Ball, type Delivery, type Score } from '../shared/cricket.ts'
+import {
+  deliveryFacts,
+  type Ball,
+  type Delivery,
+  type Score,
+  type LiveBall,
+} from '../shared/cricket.ts'
 import { drawOutcome, playBall } from './cricket.ts'
 import type { Database } from './db/database.ts'
 
 const intervalMs = 2500
+export type Publish = (event: LiveBall) => void
 type MatchRow = { last_seq: number; score: Score | null; wait_ms: number }
 type StoredBall = Delivery & {
   matchId: string
@@ -31,8 +38,8 @@ export async function readBalls(db: Database, matchId: string, since: number, th
 
 // Locking the fixture serializes manual and automatic deliveries. A second timer
 // checks the updated due time under the lock before generating another ball.
-export function advance(db: Database, force = false) {
-  return db.transaction(async (tx) => {
+export async function advance(db: Database, force = false, publish?: Publish) {
+  const result = await db.transaction(async (tx) => {
     const [match] = await tx.query<MatchRow>(
       `SELECT last_seq, score, ceil(extract(epoch FROM (next_ball_at - clock_timestamp())) * 1000)::float8 AS wait_ms
        FROM matches WHERE id = 'demo' FOR UPDATE`,
@@ -57,10 +64,12 @@ export function advance(db: Database, force = false) {
     )
     return { waitMs: intervalMs, ball: toBall(stored), score }
   })
+  if (result.ball) publish?.({ ...result.ball, score: result.score })
+  return result
 }
 
 // Wait for each commit before scheduling the next one. No client needs to be connected.
-export function startSimulator(db: Database) {
+export function startSimulator(db: Database, publish?: Publish) {
   const controller = new AbortController()
   const { signal } = controller
   async function run() {
@@ -68,7 +77,7 @@ export function startSimulator(db: Database) {
       const started = performance.now()
       let delay = 500
       try {
-        const { waitMs } = await advance(db)
+        const { waitMs } = await advance(db, false, publish)
         delay = Math.max(10, waitMs - (performance.now() - started))
       } catch (error) {
         console.error('Delivery failed, retrying:', (error as Error).message)

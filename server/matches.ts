@@ -1,7 +1,7 @@
 import { pipeline } from 'node:stream/promises'
 import { Router } from 'express'
 import { HttpError, requireAdmin } from './auth.ts'
-import { advance, readBalls } from './simulator.ts'
+import { advance, readBalls, type Publish } from './simulator.ts'
 import type { Database } from './db/database.ts'
 
 export function parseSince(value: unknown) {
@@ -27,7 +27,7 @@ async function* historyJson(db: Database, id: string, since: number, through: nu
   yield ']}'
 }
 
-export function matchRoutes(db: Database) {
+export function matchRoutes(db: Database, publish?: Publish) {
   const router = Router()
 
   router.use((_req, res, next) => {
@@ -42,6 +42,12 @@ export function matchRoutes(db: Database) {
     res.json({ matches })
   })
 
+  router.get('/demo/snapshot', async (_req, res) => {
+    const [match] = await db.query("SELECT last_seq AS seq, score FROM matches WHERE id = 'demo'")
+    const balls = await readBalls(db, 'demo', Math.max(0, match.seq - 256), match.seq)
+    res.json({ ...match, balls })
+  })
+
   router.get('/:id/balls', async (req, res) => {
     const since = parseSince(req.query.since)
     const { id } = req.params
@@ -54,7 +60,7 @@ export function matchRoutes(db: Database) {
   router.post('/:id/simulate', async (req, res) => {
     await requireAdmin(db, req)
     if (req.params.id !== 'demo') throw new HttpError(404, 'Unknown match.')
-    const { ball, score } = await advance(db, true)
+    const { ball, score } = await advance(db, true, publish)
     res.json({ ball, score })
   })
 

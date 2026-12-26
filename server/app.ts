@@ -2,14 +2,15 @@ import express, { type ErrorRequestHandler } from 'express'
 import type { Database } from './db/database.ts'
 import { authRoutes, HttpError, requireAdmin } from './auth.ts'
 import { matchRoutes } from './matches.ts'
+import type { Publish } from './simulator.ts'
 
 // Keep the API independent of the port and the frontend so tests can start it in isolation.
-export function createApp(db: Database) {
+export function createApp(db: Database, publish?: Publish) {
   const app = express()
   app.disable('x-powered-by')
   app.use('/api', express.json({ limit: '16kb' }))
   app.use('/api/auth', authRoutes(db))
-  app.use('/api/matches', matchRoutes(db))
+  app.use('/api/matches', matchRoutes(db, publish))
 
   app.get('/api/admin/stats', async (req, res) => {
     await requireAdmin(db, req)

@@ -4,6 +4,7 @@ import { createApp } from './app.ts'
 import { openDatabase } from './db/database.ts'
 import { provisionAdmin } from './auth.ts'
 import { startSimulator } from './simulator.ts'
+import { createHub } from './hub.ts'
 
 const host = process.env.HOST || '127.0.0.1'
 const port = Number(process.env.PORT || 3000)
@@ -12,8 +13,10 @@ await provisionAdmin(db, process.env.ADMIN_EMAIL, process.env.ADMIN_PASSWORD)
 console.log(
   process.env.DATABASE_URL ? 'Connected to PostgreSQL' : 'Local PostgreSQL ready (PGlite)',
 )
-const app = createApp(db)
+const hub = createHub(db)
+const app = createApp(db, hub.publish)
 const server = createServer(app)
+hub.attach(server)
 let closeVite: (() => Promise<void>) | undefined
 
 if (process.argv.includes('--production')) {
@@ -31,13 +34,14 @@ if (process.argv.includes('--production')) {
 
 let stopSimulator: (() => Promise<void>) | undefined
 server.listen(port, host, () => {
-  stopSimulator = startSimulator(db)
+  stopSimulator = startSimulator(db, hub.publish)
   console.log(`Krikbuzz Live is running at http://${host}:${port}`)
 })
 
 async function shutdown() {
   const stopped = new Promise<void>((resolve) => server.close(() => resolve()))
   await stopSimulator?.()
+  hub.close()
   await closeVite?.()
   await stopped
   await db.close()

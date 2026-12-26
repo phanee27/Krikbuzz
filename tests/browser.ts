@@ -6,10 +6,16 @@ const browser = await chromium.launch({ channel: 'chrome' })
 try {
   const page = await browser.newPage()
   page.setDefaultTimeout(7000)
+  const live = page.getByText('Live', { exact: true }).filter({ has: page.locator('svg') })
+  const requests: string[] = []
+  page.on('websocket', (socket) => {
+    if (new URL(socket.url()).pathname === '/ws') requests.push(socket.url())
+  })
   for (const width of [1280, 390, 320, 768]) {
     await page.setViewportSize({ width, height: 800 })
     await page.goto(url)
-    await page.getByText('Server online').waitFor({ timeout: 8000 })
+    await live.waitFor()
+    await page.locator('.delivery').first().waitFor()
     await page.evaluate(() => document.fonts.ready)
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     if (process.env.SCREENSHOT_DIR) {
@@ -17,14 +23,36 @@ try {
     }
   }
 
-  // Simulate losing the API, then restore it to verify the retry button.
-  await page.route('**/api/health', (route) => route.abort())
-  await page.getByRole('button', { name: 'Check connection' }).click()
-  await page.getByText('Server unreachable').waitFor()
-  await page.unroute('**/api/health')
-  await page.getByRole('button', { name: 'Try again' }).press('Enter')
-  await page.getByText('Server online').waitFor()
-  console.log('Passed responsive layout, API failure and keyboard retry checks.')
+  await page.getByRole('button', { name: 'Full scorecard' }).click()
+  assert.equal(await page.locator('table').first().locator('tbody tr').count(), 11)
+  await page.getByRole('button', { name: 'Show less' }).click()
+  const filter = page.getByLabel('Filter deliveries')
+  await filter.selectOption('wickets')
+  assert.ok(
+    (await page.locator('.delivery .ball-badge').allTextContents()).every((value) => value === 'W'),
+  )
+  await filter.selectOption('all')
+
+  const latest = page.locator('.delivery').first()
+  const before = Number(await latest.getAttribute('data-seq'))
+  await page.context().setOffline(true)
+  await page.getByRole('alert').waitFor()
+  await page.waitForTimeout(3200)
+  await page.context().setOffline(false)
+  await live.waitFor()
+  await page.waitForFunction(
+    (seq) => Number(document.querySelector('.delivery')?.getAttribute('data-seq')) > seq,
+    before,
+  )
+  assert.ok(Number(new URL(requests.at(-1)!).searchParams.get('since')) >= before)
+  console.log('Passed responsive layout, scorecard, filter and WebSocket recovery checks.')
+
+  await page.route('**/api/matches/demo/snapshot', (route) => route.abort())
+  await page.reload()
+  await page.getByRole('alert').waitFor()
+  await page.unroute('**/api/matches/demo/snapshot')
+  await page.getByRole('button', { name: 'Retry' }).press('Enter')
+  await live.waitFor()
 
   // Only run account creation against a dedicated test database.
   if (process.env.TEST_AUTH === '1') {

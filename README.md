@@ -17,8 +17,8 @@ To change the port or host, copy the settings from `.env.example` into your loca
 ## Follow a request
 
 1. `client/main.tsx` renders the React component in `client/App.tsx`.
-2. On first render or a connection check, the browser requests `GET /api/health`.
-3. `server/app.ts` checks the database with `SELECT 1` before answering with HTTP 200 and `{"status":"ok"}`. React displays the result and offers a retry after failure.
+2. The browser requests `GET /api/matches/demo/snapshot`, then subscribes to `/ws` using the snapshot sequence.
+3. `server/hub.ts` sends any missing deliveries before switching to live broadcasts. The separate `GET /api/health` check runs `SELECT 1` and returns `{"status":"ok"}` when available.
 4. `server/main.ts` serves both the API and the UI on one port. Vite handles source files during development. Express serves the compiled `dist/` directory in production.
 
 ## Step 2 · Inspect the database
@@ -86,10 +86,24 @@ count. A no-ball grants a free hit. Five bowlers rotate through 20 overs. India 
 Australia chases, and a tie stands. The next delivery after a result starts a new game.
 `score.lastResult` keeps the previous outcome available after the restart.
 
+## Step 5 · Watch the live match
+
+Open the match centre in two tabs. Scores, batter and bowler figures and the current over
+update together. Choose **Full scorecard** to inspect all players and switch innings during
+the chase. Filter the feed by boundaries or wickets. Commentary currently describes recorded
+outcomes using text templates.
+
+The first page load retrieves up to 256 recent deliveries. The browser keeps the last score
+visible when offline and automatically reconnects with its cursor. To inspect the protocol,
+open Chrome DevTools → Network → WS and select the request to `/ws?matchId=demo&since=<seq>`.
+Its Messages tab shows one JSON event per delivery. The development server also opens a
+separate Vite hot-reload socket.
+
 ## Verify changes
 
 - `npm test` checks scoring rules, the API contract, permissions, rollback, restart and ordered history in isolated databases.
-- `npm run test:browser` checks screen sizes, connection failure and keyboard recovery with Google Chrome. Start the server first. Set `TEST_URL` to target a different address.
+- `npm run test:browser` checks screen sizes, scorecard controls, offline recovery and keyboard retry with Google Chrome. Start the server first. Set `TEST_URL` to target a different address.
+- `npm run test:live` connects 50 clients to the running server, checks three consecutive live deliveries per client, then disconnects one client and verifies replay. The timing check compares database timestamps with the test machine's clock, so use synchronized clocks. Set `TEST_URL` to test your own deployment.
 - For browser tests that create a temporary account, start a separate server with
   `DATABASE_URL='' PGLITE_DIR='memory://' PORT=37172 npm run dev`. In another terminal, run
   `TEST_AUTH=1 TEST_URL=http://127.0.0.1:37172 npm run test:browser`. Stop the test server with Control+C.
@@ -98,9 +112,9 @@ Australia chases, and a tie stands. The next delivery after a result starts a ne
 
 ## Feature status
 
-The match centre supports account creation, login, logout and database health checks.
-The simulator, scorecard, delivery history and admin controls are available through the API.
-The live scoreboard UI, WebSocket replay, prediction scoring, chat and AI are pending.
+The match centre supports accounts, the simulator, a live scoreboard, scorecards, delivery
+history and single-server WebSocket replay. Admin controls are available through the API.
+Prediction scoring, chat, AI and multi-server broadcasting are pending.
 
 ## AI usage log
 
@@ -108,3 +122,4 @@ The live scoreboard UI, WebSocket replay, prediction scoring, chat and AI are pe
 - Step 2. Codex assisted with PostgreSQL setup, schema design, match listing and persistence tests.
 - Step 3. Codex assisted with authentication, account forms, session handling, role checks and tests.
 - Step 4. Codex assisted with scoring, automatic deliveries, match history, access checks and replay tests.
+- Step 5. Codex assisted with WebSocket broadcasts, reconnect handling, responsive scorecards and load tests.

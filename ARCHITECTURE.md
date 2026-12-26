@@ -4,11 +4,14 @@
 
 ```mermaid
 flowchart LR
-  Browser[React] -->|GET /api/health| API[Express]
+  Browser[React] -->|Initial snapshot| API[Express]
   Client[API client] -->|Match list and delivery history| API
   API -->|Admin delivery| Sim[Simulator]
   Timer[2.5 second timer] --> Sim
   Sim --> DB
+  Sim -->|Committed delivery| Hub[WebSocket hub]
+  Hub -->|Ordered balls| Browser
+  Hub -->|Replay| DB
   API --> DB[Database adapter]
   DB -->|Local| PGlite[(PGlite)]
   DB -->|DATABASE_URL supplied| PG[(Hosted PostgreSQL)]
@@ -69,3 +72,23 @@ If either write fails, both roll back. This saves space compared with copying
 the full scorecard into each delivery. Reconstructing an earlier score requires replaying deliveries.
 The database enforces uniqueness. The application still needs to enforce timing rules such as locking
 predictions when an over starts.
+
+## Reconnection and delivery order
+
+1. The browser loads a scorecard and recent history through sequence N, then opens
+   `/ws?matchId=demo&since=N`. A ball committed between these requests is already in PostgreSQL.
+2. The hub registers the listener before reading the database. While history is being sent,
+   it remembers the highest sequence announced by the simulator. It reads another batch
+   if that number has advanced beyond the last sent ball.
+3. Once caught up, the next consecutive ball goes straight to the client. The hub ignores
+   duplicates and replays gaps from storage. Live deliveries include a scorecard. During
+   replay only the final event through each captured sequence carries that scorecard.
+4. The browser buffers replay events until it receives the matching score, retains up to
+   256 recent deliveries, and retries a failed connection with an increasing delay capped at
+   eight seconds. A socket with a cursor ahead of the server needs a fresh snapshot.
+
+The hub serializes each live message once, then distributes it to the sockets on this
+process. It pings clients to detect dead connections and limits buffering for slow readers.
+At larger scale the first constraints are network bandwidth and per-process connection count.
+Multiple instances would need shared notifications, for example Redis pub/sub, while
+PostgreSQL would continue to supply replay data.
