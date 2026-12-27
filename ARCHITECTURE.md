@@ -16,7 +16,7 @@ flowchart LR
   Push --> Worker[Service worker]
   Worker -->|Notification click| Browser
   Hub -->|Replay| DB
-  API -->|Chat text or question and verified facts| Model[Gemini or Ollama]
+  API -->|Chat text or question and verified facts| Model[Gemini, Groq or Ollama]
   Sim -->|After broadcast| Insights[Commentary and recaps]
   Insights --> Model
   Insights --> DB
@@ -144,7 +144,7 @@ PostgreSQL would continue to supply replay data.
    can be in progress on one server.
 2. A short rule list catches common explicit abuse. For other text, the moderator asks
    for a structured allow/block verdict. Gemini failures, timeouts and malformed
-   results fall back to Ollama. A block is final. Without a usable verdict the API
+   results fall back to Groq and then Ollama. A block is final. Without a usable verdict the API
    rejects the post. No database connection is held during model inference.
 3. Before inserting, a short transaction locks the sender's user row and checks
    the rolling limit again. Concurrent sends by that fan take turns at this point.
@@ -160,12 +160,19 @@ PostgreSQL would continue to supply replay data.
 
 [model.ts](server/model.ts) accepts free text for answers and commentary and three
 free-text fields for an innings recap. Only moderation uses a fixed set of verdicts.
-In auto mode the server gives Gemini up to six seconds. A timeout, provider error or
-failed content check can trigger Ollama with an eight-second budget. A Gemini safety
-block ends the request. One model client shares the rolling-minute and UTC-day
-caps across all tasks in this process. An HTTP 429 pauses Gemini for at least a minute
-or a longer Retry-After. An unreachable Ollama endpoint gets a ten-second pause.
-Counters reset on restart. Credentials stay on the server.
+In automatic mode, a timeout, provider error or failed content check advances to the
+next configured provider. Gemini has up to six seconds, Groq five and Ollama eight.
+One 14-second deadline limits the whole chain for a single request. A provider
+safety block ends generation. Groq uses strict JSON schemas for moderation, batches
+and recaps with GPT-OSS 20B and 120B. Other configured Groq models need JSON mode.
+The server validates drafts from every provider with the same task-specific checks.
+
+The two cloud providers have separate rolling-minute and UTC-day caps across all
+tasks in this process. An HTTP 429 pauses only the affected provider. The server
+reads Retry-After and Gemini's RetryInfo delay, including quota resets longer than
+a minute. A failed Ollama connection pauses local requests for ten seconds. Counters
+reset on restart. Each cloud key goes only to its provider's fixed API endpoint.
+Hosted mode requires an explicit Ollama endpoint for local-model fallback.
 
 ### Delivery updates
 
@@ -184,11 +191,12 @@ Counters reset on restart. Credentials stay on the server.
    section separately to reduce confusion between figures. A `summary` event includes
    the innings number so a delayed recap cannot replace a newer one.
 
-With no connected spectators, the server can group up to eight deliveries in one
-Gemini request. Each key has its own delivery data and is checked against that ball.
-An idle group flushes after 20 seconds, at innings end, on the first live delivery
-with viewers or on graceful shutdown. Ollama processes individual deliveries.
-Live commentary bypasses the idle group. Up to eight jobs run with up to 32 waiting.
+With no connected spectators, up to eight deliveries share a single Gemini or Groq
+request. With spectators, Gemini and Ollama process each new delivery individually.
+Groq groups up to four to reduce requests while keeping scores immediate. Each
+grouped line is verified against its own delivery. The timer flushes partial groups
+after 20 seconds when idle or 10 seconds for live Groq groups. Innings end and
+graceful shutdown also flush pending work. Up to eight jobs run with up to 32 waiting.
 
 The same transaction that inserts a delivery schedules a recovery check 45 seconds
 later. Saving valid text or receiving a safety block clears the due date. A task every

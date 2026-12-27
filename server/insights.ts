@@ -165,7 +165,7 @@ export function withInsights(
 ) {
   const jobs = new Set<Promise<void>>()
   const waiting: (() => Promise<void>)[] = []
-  const idle: PendingBall[] = []
+  const group: PendingBall[] = []
   let flushTimer: NodeJS.Timeout | undefined
 
   function schedule(run: () => Promise<void>) {
@@ -209,7 +209,7 @@ export function withInsights(
   }
 
   function submit(balls: PendingBall[]) {
-    if (balls.length < 2 || !generate.canBatch?.()) {
+    if (balls.length < 2 || (generate.batchSize?.(false) ?? 1) === 1) {
       for (const ball of balls) schedule(() => comment(ball))
       return
     }
@@ -247,7 +247,7 @@ export function withInsights(
 
   function flush() {
     clearTimeout(flushTimer)
-    if (idle.length) submit(idle.splice(0))
+    if (group.length) submit(group.splice(0))
   }
 
   // Claim due work in one short statement. Never hold a lock during inference.
@@ -281,13 +281,14 @@ export function withInsights(
   const publish: Publish = (event) => {
     broadcast(event)
     if (event.type !== 'ball') return
-    if (hasViewers(event.matchId) || !generate.canBatch?.()) {
+    const size = generate.batchSize?.(hasViewers(event.matchId)) ?? 1
+    if (size === 1) {
       schedule(() => comment(event))
       flush()
     } else {
-      idle.push(event)
-      if (idle.length === 1) flushTimer = setTimeout(flush, 20000).unref()
-      if (idle.length >= 8 || event.score.finished) flush()
+      group.push(event)
+      if (group.length === 1) flushTimer = setTimeout(flush, size * 2500).unref()
+      if (group.length >= size || event.score.finished) flush()
     }
     if (event.score.finished) schedule(() => summarize(event))
   }

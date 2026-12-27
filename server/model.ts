@@ -10,29 +10,28 @@ export type Generate = ((
   temperature?: number,
   verify?: (draft: Text) => Text,
   mode?: 'normal' | 'batch',
-) => Promise<(Text & { provider: Provider }) | null>) & { canBatch?: () => boolean }
+) => Promise<(Text & { provider: Provider }) | null>) & {
+  batchSize?: (watching: boolean) => number
+}
 
-export function createModel(env = process.env, request = fetch): Generate {
-  const key = env.GEMINI_API_KEY?.trim()
-  const model = env.GEMINI_MODEL || 'gemini-3.1-flash-lite'
-  const ollama = env.OLLAMA_URL || 'http://127.0.0.1:11439'
-  // All tasks in this server share one rolling minute and one UTC-day counter.
-  function limit(value: string | undefined, name: string) {
+// Share each provider's quota across tasks without pausing the other providers.
+function cloudBudget(env: NodeJS.ProcessEnv, provider: 'GEMINI' | 'GROQ') {
+  function limit(name: string) {
+    const value = env[name]
     if (!value?.trim()) return Infinity
     const n = Number(value)
     if (!Number.isSafeInteger(n) || n < 0) throw Error('Invalid ' + name)
     return n
   }
-  const perMinute = limit(env.GEMINI_RPM, 'GEMINI_RPM')
-  const perDay = limit(env.GEMINI_DAILY_LIMIT, 'GEMINI_DAILY_LIMIT')
+  const perMinute = limit(provider + '_RPM')
+  const perDay = limit(provider + '_DAILY_LIMIT')
   const recent: number[] = []
   let day = 0
   let requests = 0
   let retryAfter = 0
-  let localRetryAfter = 0
   function available() {
     const now = Date.now()
-    if (!key || env.AI_PROVIDER === 'ollama' || now < retryAfter) return false
+    if (env.AI_PROVIDER === 'ollama' || now < retryAfter) return false
     const today = Math.floor(now / 86400000)
     if (today !== day) {
       requests = 0
@@ -41,6 +40,47 @@ export function createModel(env = process.env, request = fetch): Generate {
     while (recent.length && recent[0] <= now - 60000) recent.shift()
     return requests < perDay && recent.length < perMinute
   }
+  function take() {
+    if (!available()) return false
+    requests++
+    if (perMinute !== Infinity) recent.push(Date.now())
+    return true
+  }
+  function pause(ms: number) {
+    retryAfter = Math.max(retryAfter, Date.now() + ms)
+  }
+  async function unavailable(response: Response) {
+    if (response.status === 429) {
+      const hint = response.headers.get('retry-after') || ''
+      const delay = /^\d+$/.test(hint) ? Number(hint) * 1000 : Date.parse(hint) - Date.now()
+      const minimum = provider === 'GEMINI' ? 60000 : 1000
+      pause(Number.isFinite(delay) ? Math.max(minimum, delay) : 60000)
+      // Gemini may send its daily reset only in the google.rpc.RetryInfo body.
+      if (provider === 'GEMINI') {
+        const data = await response.json().catch(() => null)
+        const details = data?.error?.details
+        if (Array.isArray(details)) {
+          for (const detail of details) {
+            const match = /^(\d+(?:\.\d+)?)s$/.exec(detail?.retryDelay)
+            if (match) pause(Math.ceil(Number(match[1]) * 1000))
+          }
+        }
+      }
+    } else if ([401, 403, 404].includes(response.status)) pause(60000)
+    throw Error('Cloud model unavailable')
+  }
+  return { available, take, pause, unavailable }
+}
+
+export function createModel(env = process.env, request = fetch, { hosted = false } = {}): Generate {
+  const key = env.GEMINI_API_KEY?.trim()
+  const model = env.GEMINI_MODEL || 'gemini-3.1-flash-lite'
+  const groqKey = env.GROQ_API_KEY?.trim()
+  const groqModel = env.GROQ_MODEL?.trim() || 'openai/gpt-oss-20b'
+  const gemini = cloudBudget(env, 'GEMINI')
+  const groq = cloudBudget(env, 'GROQ')
+  const ollama = env.OLLAMA_URL?.trim() || (hosted ? '' : 'http://127.0.0.1:11439')
+  let localRetryAfter = 0
 
   const generate: Generate = async (
     instructions,
@@ -82,9 +122,14 @@ export function createModel(env = process.env, request = fetch): Generate {
       return { ...(verify ? verify(draft) : draft), provider }
     }
 
-    if (key && available()) {
-      requests++
-      if (perMinute !== Infinity) recent.push(Date.now())
+    // Both interactive clients give up after 16 seconds. Keep the complete
+    // provider chain inside 14 seconds and leave time for HTTP and database work.
+    const deadline = Date.now() + 14000
+    function timeout(maxMs: number) {
+      return AbortSignal.timeout(Math.max(0, Math.min(maxMs, deadline - Date.now())))
+    }
+
+    if (key && gemini.take()) {
       try {
         const response = await request(
           'https://generativelanguage.googleapis.com/v1beta/models/' +
@@ -93,7 +138,8 @@ export function createModel(env = process.env, request = fetch): Generate {
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-            signal: AbortSignal.timeout(6000),
+            redirect: 'error',
+            signal: timeout(6000),
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: instructions }] },
               contents: [{ role: 'user', parts: [{ text: input }] }],
@@ -105,16 +151,7 @@ export function createModel(env = process.env, request = fetch): Generate {
             }),
           },
         )
-        if (!response.ok) {
-          if (response.status === 429) {
-            const hint = response.headers.get('retry-after')
-            const now = Date.now()
-            const until =
-              hint && /^\d+$/.test(hint) ? now + Number(hint) * 1000 : Date.parse(hint || '')
-            retryAfter = Math.max(retryAfter, now + 60000, Number.isFinite(until) ? until : 0)
-          }
-          throw Error('Gemini unavailable')
-        }
+        if (!response.ok) await gemini.unavailable(response)
         const data = await response.json()
         const candidate = data.candidates?.[0]
         if (
@@ -125,15 +162,62 @@ export function createModel(env = process.env, request = fetch): Generate {
         if (candidate?.finishReason !== 'STOP') throw Error('Incomplete response')
         return parse(candidate.content.parts.at(-1).text, 'Gemini')
       } catch {
-        // A failed batch must not trigger eight more immediate Gemini requests.
-        if (mode === 'batch') retryAfter = Math.max(retryAfter, Date.now() + 10000)
-        // Never log user input or credentials.
+        // Do not flood the provider with individual retries after a failed batch.
+        if (mode === 'batch') gemini.pause(10000)
       }
     }
 
-    // A grouped Gemini request is split back into individual jobs by the worker.
-    if (mode === 'batch' || Date.now() < localRetryAfter) throw Error('Provider unavailable')
-    const signal = AbortSignal.timeout(8000)
+    if (groqKey && groq.take()) {
+      try {
+        const strict = /^openai\/gpt-oss-(20|120)b$/.test(groqModel)
+        const format = strict
+          ? {
+              type: 'json_schema',
+              json_schema: {
+                name: 'match_response',
+                strict: true,
+                schema: { ...schema, additionalProperties: false },
+              },
+            }
+          : { type: 'json_object' }
+        const system =
+          plain || strict
+            ? instructions
+            : instructions +
+              ' Return only a JSON object matching this schema: ' +
+              JSON.stringify(schema)
+        const response = await request('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          redirect: 'error',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + groqKey },
+          signal: timeout(5000),
+          body: JSON.stringify({
+            model: groqModel,
+            messages: [
+              { role: 'system', content: system },
+              { role: 'user', content: input },
+            ],
+            temperature,
+            max_completion_tokens: plain ? 512 : 1024,
+            ...(strict && { reasoning_effort: 'low', include_reasoning: false }),
+            ...(!plain && { response_format: format }),
+          }),
+        })
+        if (!response.ok) await groq.unavailable(response)
+        const data = await response.json()
+        const choice = data.choices?.[0]
+        if (choice?.finish_reason === 'content_filter' || choice?.message?.refusal) return null
+        if (choice?.finish_reason !== 'stop') throw Error('Incomplete response')
+        return parse(choice.message.content, 'Groq')
+      } catch {
+        if (mode === 'batch') groq.pause(10000)
+      }
+    }
+
+    // The worker splits failed cloud batches into individual local jobs.
+    if (mode === 'batch' || !ollama || Date.now() < localRetryAfter)
+      throw Error('Provider unavailable')
+    const signal = timeout(8000)
     async function local(system: string, content: string, structured: boolean, heat: number) {
       const response = await request(new URL('/api/chat', ollama), {
         method: 'POST',
@@ -193,6 +277,11 @@ export function createModel(env = process.env, request = fetch): Generate {
       return parse(retry, 'Ollama')
     }
   }
-  generate.canBatch = available
+  generate.batchSize = (watching) => {
+    if (key && gemini.available()) return watching ? 1 : 8
+    // At one ball every 2.5 s, four per call leaves room for interactive requests.
+    if (groqKey && groq.available()) return watching ? 4 : 8
+    return 1
+  }
   return generate
 }

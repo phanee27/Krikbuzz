@@ -58,7 +58,9 @@ try {
     const ask = page.getByRole('region', { name: 'Ask the match' })
     await page.setViewportSize({ width: 320, height: 740 })
     await ask.getByRole('button', { name: 'Top scorer' }).click()
-    await ask.getByText(/(Gemini|Ollama) · Scorecard through delivery/).waitFor({ timeout: 16000 })
+    await ask
+      .getByText(/(Gemini|Groq|Ollama) · Scorecard through delivery/)
+      .waitFor({ timeout: 16000 })
     await ask.locator('[data-refused="false"]').waitFor()
     await page.locator('.delivery .sr-only').first().waitFor({ timeout: 16000 })
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
@@ -76,7 +78,9 @@ try {
     await ask.locator('[data-refused="true"]').waitFor({ timeout: 16000 })
     await input.fill('What is the score?')
     await input.press('Enter')
-    await ask.getByText(/(Gemini|Ollama) · Scorecard through delivery/).waitFor({ timeout: 16000 })
+    await ask
+      .getByText(/(Gemini|Groq|Ollama) · Scorecard through delivery/)
+      .waitFor({ timeout: 16000 })
     await ask
       .locator('[data-refused="false"]')
       .filter({ hasText: /\d+\/\d+/ })

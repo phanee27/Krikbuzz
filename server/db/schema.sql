@@ -47,8 +47,17 @@ CREATE TABLE IF NOT EXISTS balls (
 );
 -- Older rows used sentence fragments selected from a fixed list. Preserve them
 -- for history, but only show prose with a recorded generation provider.
-ALTER TABLE balls ADD COLUMN IF NOT EXISTS commentary_provider text
-  CHECK (commentary_provider IN ('Gemini','Ollama'));
+ALTER TABLE balls ADD COLUMN IF NOT EXISTS commentary_provider text;
+-- Replace the original two-provider check once, including on existing installations.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='balls'::regclass
+                 AND conname='balls_commentary_provider_v2_check') THEN
+    ALTER TABLE balls DROP CONSTRAINT IF EXISTS balls_commentary_provider_check;
+    ALTER TABLE balls ADD CONSTRAINT balls_commentary_provider_v2_check
+      CHECK (commentary_provider IN ('Gemini','Groq','Ollama'));
+  END IF;
+END $$;
 -- Older deliveries have no due date. Only new inserts opt into crash recovery.
 ALTER TABLE balls ADD COLUMN IF NOT EXISTS commentary_due_at timestamptz;
 ALTER TABLE balls ADD COLUMN IF NOT EXISTS commentary_retries smallint NOT NULL DEFAULT 0;

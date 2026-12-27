@@ -1,6 +1,6 @@
 import type { Team } from './cricket.ts'
 
-export type Provider = 'Gemini' | 'Ollama'
+export type Provider = 'Gemini' | 'Groq' | 'Ollama'
 export type Summary = {
   innings: number
   team: Team

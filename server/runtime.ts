@@ -12,9 +12,12 @@ export function runtime(env: NodeJS.ProcessEnv, args: string[]) {
     throw Error('Use auto or ollama for AI_PROVIDER.')
   if (hosted) {
     if (!env.DATABASE_URL?.trim()) throw Error('Hosted mode requires DATABASE_URL.')
-    const gemini = env.AI_PROVIDER !== 'ollama' && env.GEMINI_API_KEY?.trim()
-    if (!gemini && !env.OLLAMA_URL?.trim())
-      throw Error('Configure GEMINI_API_KEY or a reachable OLLAMA_URL for hosted mode.')
+    const cloud =
+      env.AI_PROVIDER !== 'ollama' && (env.GEMINI_API_KEY?.trim() || env.GROQ_API_KEY?.trim())
+    if (!cloud && !env.OLLAMA_URL?.trim())
+      throw Error(
+        'Configure GEMINI_API_KEY, GROQ_API_KEY or a reachable OLLAMA_URL for hosted mode.',
+      )
   }
   return { hosted, production, port, host, proxyHops }
 }

@@ -12,7 +12,7 @@ import { createModel } from './model.ts'
 
 const { host, port, proxyHops, production, hosted } = runtime(process.env, process.argv)
 if (hosted) process.env.COOKIE_SECURE = 'true'
-const generate = createModel()
+const generate = createModel(process.env, fetch, { hosted })
 const db = await openDatabase(process.env.DATABASE_URL, process.env.PGLITE_DIR)
 await provisionAdmin(db, process.env.ADMIN_EMAIL, process.env.ADMIN_PASSWORD)
 console.log(

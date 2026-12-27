@@ -137,13 +137,15 @@ on 127.0.0.1 port 11439. On a fresh checkout, download the model once from anoth
 terminal with `OLLAMA_HOST=127.0.0.1:11439 ollama pull qwen2.5:0.5b`. Keep Ollama
 running alongside `npm run dev`. Stop each process with Control+C.
 
-**Gemini with Ollama fallback.** Set `AI_PROVIDER=auto` and `GEMINI_API_KEY` in the
-server environment and restart. For moderation, only the submitted message text goes to the model.
-Use `AI_PROVIDER=ollama` to keep moderation local. A hosted server needs its own
-reachable Ollama endpoint for fallback. The laptop's loopback address works only
-on the laptop. When both providers are unavailable, chat remains readable and
-posting returns 503. Review the [Gemini generation API](https://ai.google.dev/api/generate-content)
-and [Ollama chat API](https://docs.ollama.com/api/chat) for provider details.
+**Automatic fallback.** Set `AI_PROVIDER=auto` in your server environment. Add
+`GEMINI_API_KEY` and [create a Groq key](https://console.groq.com/keys) for
+`GROQ_API_KEY`. Restart the server after editing `.env`. Keys stay on the backend.
+The server skips missing keys and tries Gemini, Groq and Ollama in order. Only the
+submitted chat text goes to the moderation provider. For local-only processing
+choose `AI_PROVIDER=ollama`. If every provider fails, chat stays readable and
+posting returns 503. See the [Gemini API](https://ai.google.dev/api/generate-content),
+[Groq API](https://console.groq.com/docs/api-reference) and
+[Ollama chat API](https://docs.ollama.com/api/chat) for provider details.
 
 | Request | Result |
 | --- | --- |
@@ -158,11 +160,11 @@ per match. Like any classifier, a small local model can miss abuse or flag harml
 ## Step 8 · Commentary, questions and innings recaps
 
 Start the model as described in Step 7 and run `npm run dev`. The same provider settings
-apply to all four AI tasks. With `AI_PROVIDER=auto`, the server tries Gemini when a key
-is configured and falls back to a reachable Ollama server. To use the project’s local
-model exclusively, set `AI_PROVIDER=ollama`.
+apply to all four AI tasks. To check Groq locally, set `GEMINI_RPM=0` for that
+server process with `AI_PROVIDER=auto` and a valid Groq key. Look for the provider
+under the answer. Remove the override to restore Gemini as the first choice.
 
-- **Ball by ball** updates the score first. Gemini or Ollama writes a short line using
+- **Ball by ball** updates the score first. Gemini, Groq or Ollama writes a short line using
   only that delivery's data. Use `npm run db -- balls` to inspect the saved text and provider.
 - **Ask the match** is public. Select a suggestion or type a question such as “Who is the
   top scorer?”, “How many sixes has Kohli hit?”, “What happened in the last over?” or
@@ -181,14 +183,18 @@ unfamiliar phrasing. Questions about future outcomes, weather or outside records
 a model-written refusal. The server sends the question and the relevant facts to the
 provider. Avoid including personal information in questions.
 
-The server checks generated figures against the scorecard. If neither provider returns
+The server checks generated figures against the scorecard. If no provider returns
 acceptable text, the score and delivery records keep updating, the missing commentary
 or recap stays absent, and questions return HTTP 503 with a retry message. On reconnect,
 `GET /api/matches/demo/insights` restores recent commentary and the latest recap.
 The demo runs even without viewers. At the normal pace it generates 34,560 deliveries
-per day. While nobody is connected, Gemini can handle up to eight deliveries per request.
-With live viewers, each delivery gets its own request. Recaps, questions, moderation
-and retries also consume quota. See Step 10 to cap usage.
+per day. With no viewers the cloud providers group up to eight deliveries per request.
+With viewers Gemini processes individual deliveries. When Groq is the active provider,
+four deliveries share a request, usually six requests per minute. The first line in
+a group can wait about 7.5 seconds plus generation time. Scores appear immediately.
+Recaps, questions, moderation and retries also consume quota. Compare the expected
+traffic with the [Groq limits for your account](https://console.groq.com/settings/limits).
+See Step 10 to cap usage.
 
 ## Step 9 · Install, offline mode, voice and wicket alerts
 
@@ -240,16 +246,18 @@ uses the supplied `PORT` and sets Secure cookies. For a local production preview
 | --- | --- |
 | `DATABASE_URL` | Required. Use the TLS connection URL from the PostgreSQL host. |
 | `AI_PROVIDER`, `GEMINI_API_KEY` | Use `auto` and the server-side key for Gemini. |
-| `OLLAMA_URL`, `OLLAMA_MODEL` | For fallback, use a private endpoint reachable from the host. For local-model-only hosting, set `AI_PROVIDER=ollama` and supply the endpoint. |
-| `GEMINI_RPM`, `GEMINI_DAILY_LIMIT` | Optional maximum calls per rolling minute and UTC day. Empty leaves the corresponding cap disabled. Zero routes calls to Ollama. |
+| `GROQ_API_KEY`, `GROQ_MODEL` | Optional second cloud provider. The default is `openai/gpt-oss-20b`. The host can use Groq alone if Gemini is unconfigured. |
+| `OLLAMA_URL`, `OLLAMA_MODEL` | Hosted mode skips Ollama unless a URL is set. Use a private endpoint reachable from the host. For local-model-only hosting, set `AI_PROVIDER=ollama` and supply the endpoint. |
+| `GEMINI_RPM`, `GEMINI_DAILY_LIMIT` | Optional maximum calls per rolling minute and UTC day. Empty leaves the corresponding cap disabled. Zero skips Gemini. |
+| `GROQ_RPM`, `GROQ_DAILY_LIMIT` | Independent caps with the same units. Zero skips Groq. |
 | `TRUST_PROXY_HOPS` | Defaults to 0. Set to 1 only behind exactly one trusted proxy that sets the client IP and prevents direct access. Use the actual fixed proxy count on other hosts. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | See Step 9 for hosted push notifications. |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Optional private credentials for first-time admin provisioning. |
 
 The caps are shared across AI tasks in one process and reset on restart. Configure
-provider-side spending limits separately. On HTTP 429 the server pauses Gemini for at
-least a minute and respects a longer Retry-After. Ollama needs a running model to
-handle requests during the pause. When both providers are unavailable, the server
+provider-side spending limits separately. On HTTP 429 the server respects the affected
+provider's retry delay. The laptop's loopback address only works on the laptop.
+If all providers are unavailable, the server
 keeps scoring and can retry missing commentary twice. A safety block ends generation.
 
 Per client IP, signup allows 12 attempts per minute, login allows 15 failed attempts,
@@ -301,3 +309,4 @@ Multi-server broadcasting is pending.
 - Step 8. Codex assisted with model-written commentary, scorecard retrieval, statistical checks, innings summaries and provider failure tests.
 - Step 9. Codex assisted with offline scorecard storage, service worker caching, Web Push, voice controls, browser tests and documentation.
 - Step 10. Codex assisted with idle commentary batching, quota controls, persistent retries, request limits, hosted startup and production tests.
+- Step 10 extension. Codex assisted with Groq fallback, per-provider quotas, commentary grouping, the provider migration and verification.
