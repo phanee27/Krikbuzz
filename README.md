@@ -2,6 +2,15 @@
 
 A mobile-first cricket match centre built with React, TypeScript, Tailwind CSS and Express.
 
+## Test logins
+
+Visitors can watch, open the scorecard and ask questions without an account.
+For a fan login, choose **Sign up**, use a unique email address and a password of
+8–128 characters, then log out and sign back in with the same details. Use a
+second account in an incognito window to check live chat and rankings. Individual
+accounts keep each tester's predictions independent. Admin access is provisioned
+privately as described in Step 3.
+
 ## Step 1 · Run the app
 
 Use Node.js 24.12 or later. From the repository root, run the following commands.
@@ -274,6 +283,20 @@ with Retry-After. The separate chat limit remains five accepted messages per fan
 match in ten seconds. The public health check tests database access. Verify AI output,
 sign-in and WebSocket replay separately on the live URL.
 
+## Step 11 · Deploy from GitHub
+
+The [Render blueprint](render.yaml) describes one free Node web service. Use a
+persistent PostgreSQL database in the same region when possible. Supply the
+database connection URL and AI and push credentials as private environment
+variables in the hosting dashboard. Never commit the values. The server applies
+the schema on first startup. The app, API and WebSockets share the same origin.
+
+After deployment, open `/api/health` on the public domain. Confirm the score moves,
+then run `TEST_URL=https://your-service.example npm run test:live` against that
+domain. Repeat the browser check in a fresh incognito window. A free instance can
+sleep between visits. The first request after a sleep can take longer than the
+normal health or browser test timeout.
+
 ## Verify changes
 
 - `npm test` checks scoring rules, the API contract, permissions, rollback, restart and ordered history in isolated databases.
@@ -318,3 +341,4 @@ Multi-server broadcasting is pending.
 - Step 9. Codex assisted with offline scorecard storage, service worker caching, Web Push, voice controls, browser tests and documentation.
 - Step 10. Codex assisted with idle commentary batching, quota controls, persistent retries, request limits, hosted startup and production tests.
 - Step 10 extension. Codex assisted with Groq fallback, per-provider quotas, commentary grouping, the provider migration and verification.
+- Step 11. Codex assisted with repository checks, a clean build from GitHub and the free web service configuration.
