@@ -12,11 +12,11 @@ export function runtime(env: NodeJS.ProcessEnv, args: string[]) {
     throw Error('Use auto or ollama for AI_PROVIDER.')
   if (hosted) {
     if (!env.DATABASE_URL?.trim()) throw Error('Hosted mode requires DATABASE_URL.')
-    const cloud =
-      env.AI_PROVIDER !== 'ollama' && (env.GEMINI_API_KEY?.trim() || env.GROQ_API_KEY?.trim())
-    if (!cloud && !env.OLLAMA_URL?.trim())
-      throw Error(
-        'Configure GEMINI_API_KEY, GROQ_API_KEY or a reachable OLLAMA_URL for hosted mode.',
+    if (env.AI_PROVIDER === 'ollama' && !env.OLLAMA_URL?.trim())
+      throw Error('Hosted Ollama-only mode requires OLLAMA_URL.')
+    if (![env.GEMINI_API_KEY, env.GROQ_API_KEY, env.OLLAMA_URL].some((value) => value?.trim()))
+      console.warn(
+        'No AI provider configured. Live scoring is available, but AI and chat posting are disabled.',
       )
   }
   return { hosted, production, port, host, proxyHops }

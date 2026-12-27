@@ -2,6 +2,8 @@
 
 A mobile-first cricket match centre built with React, TypeScript, Tailwind CSS and Express.
 
+[Open the live match centre](https://krikbuzz-live-bq9p.onrender.com) · [API health](https://krikbuzz-live-bq9p.onrender.com/api/health)
+
 ## Test logins
 
 Visitors can watch, open the scorecard and ask questions without an account.
@@ -290,6 +292,9 @@ persistent PostgreSQL database in the same region when possible. Supply the
 database connection URL and AI and push credentials as private environment
 variables in the hosting dashboard. Never commit the values. The server applies
 the schema on first startup. The app, API and WebSockets share the same origin.
+In auto mode the score, replay and predictions can start with only the database.
+Without a configured model, chat posting and questions return 503 and the feed
+shows recorded outcomes without generated prose.
 
 After deployment, open `/api/health` on the public domain. Confirm the score moves,
 then run `TEST_URL=https://your-service.example npm run test:live` against that

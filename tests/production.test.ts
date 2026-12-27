@@ -18,7 +18,7 @@ test('hosted startup checks configuration before opening any database', () => {
   const args = ['--hosted']
   assert.throws(() => runtime({}, args), /DATABASE_URL/)
   const db = { DATABASE_URL: 'postgres://example.invalid/app' }
-  assert.throws(() => runtime(db, args), /GEMINI_API_KEY/)
+  assert.equal(runtime(db, args).hosted, true)
   assert.throws(
     () => runtime({ ...db, AI_PROVIDER: 'ollama', GEMINI_API_KEY: 'test' }, args),
     /OLLAMA_URL/,
@@ -36,6 +36,23 @@ test('hosted startup checks configuration before opening any database', () => {
     },
   )
   assert.equal(runtime({}, ['--production']).host, '127.0.0.1')
+})
+
+test('hosted mode without keys refuses AI and chat without calling a local server', async () => {
+  let requests = 0
+  const model = createModel(
+    {},
+    async () => {
+      requests++
+      return gemini('unexpected')
+    },
+    { hosted: true },
+  )
+  await assert.rejects(answerQuestion('Score?', playBall(null, '4').score, 1, model), {
+    status: 503,
+  })
+  await assert.rejects(moderatorFor(model)('Good shot'), { status: 503 })
+  assert.equal(requests, 0)
 })
 
 test('one Gemini budget across questions and moderation, including longer Retry-After', async (t) => {
