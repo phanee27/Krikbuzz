@@ -145,9 +145,18 @@ test('cricket commentary rejects contradictory events and invented statistics', 
     'Rohit Sharma hits a six!',
     'Rohit Sharma scores four to reach 99.',
     'Rohit Sharma hits a cover drive for four.',
+    'Rohit Sharma punches another four.',
+    'Rohit Sharma drives for four.',
     'Virat Kohli hits four.',
   ]) {
     await assert.rejects(generateCommentary(ball, modelFor(draft)))
+  }
+  const dot = playBall(null, '0').delivery
+  for (const draft of [
+    'Rohit Sharma defends a dot ball.',
+    'Rohit Sharma pads up for a dot ball.',
+  ]) {
+    await assert.rejects(generateCommentary(dot, modelFor(draft)))
   }
   const real = 'Rohit Sharma helps himself to four runs!'
   assert.equal((await generateCommentary(ball, modelFor(real)))?.commentary, real)

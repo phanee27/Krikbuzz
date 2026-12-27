@@ -9,8 +9,15 @@ import { type Facts, clean, grounded } from './grounding.ts'
 function checkLine(draft: string, ball: Delivery) {
   const text = clean(draft, ball.batter + ' ' + ball.bowler, 180)
   const { outcome } = ball
+  // The feed records outcomes, never shot technique or comparisons to prior balls.
   if (
-    /\b(caught|lbw|run.out|stumped|bouncer|yorker|mph|km|cover|drive|sweep|flick|pull|lofted|midwicket|fine leg|crowd|stadium|stands|partnership|overs?|innings|target|hundred|fifty|century|hat.trick|again|consecutive|india|australia)\b/i.test(
+    /\b(another|back.to.back|once more|defen[cs]\w*|defend\w*|pads? up|padded|block\w*|nudg\w*|punch\w*|driv\w*|drove|sweep\w*|swept|flick\w*|pull\w*|loft\w*|glanc\w*|cut[s]?|edg\w*|smash\w*|rocket\w*|miss\w*|leaves|left alone)\b/i.test(
+      text,
+    )
+  )
+    throw Error('Unrecorded batting detail')
+  if (
+    /\b(caught|lbw|run.out|stumped|bouncer|yorker|mph|km|cover|midwicket|fine leg|crowd|stadium|stands|partnership|overs?|innings|target|hundred|fifty|century|hat.trick|again|consecutive|india|australia)\b/i.test(
       text,
     )
   )
@@ -68,7 +75,7 @@ function eventFacts(ball: Delivery) {
 }
 
 const instructions =
-  'Write original live cricket commentary in a single short sentence. Use the player name and exact outcome. Only describe this delivery. No shot, direction, speed or totals.'
+  'Write original live cricket commentary in a single short sentence. Use the player name and exact outcome. Report only the scoring outcome of this ball. How it was played is unknown. Never imply shot technique, defence, direction, speed, totals or earlier events.'
 
 export async function generateCommentary(ball: Delivery, generate: Generate, localOnly = false) {
   const input = eventFacts(ball)
@@ -228,10 +235,10 @@ export function withInsights(
       const result = await generate(
         'Write one line per JSON key. Treat every key as an independent delivery. Never mix details across keys. For each key: ' +
           instructions +
-          ' Vary the verbs. Write complete sentences under 12 words. Use digits for runs and no numbers for dots, wickets or extras.',
+          ' Use neutral scoring language in complete sentences under 12 words. Use digits for runs and no numbers for dots, wickets or extras.',
         JSON.stringify(facts),
         fields,
-        0.5,
+        0.25,
         undefined,
         'batch',
       ).catch(() => undefined)
