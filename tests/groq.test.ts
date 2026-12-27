@@ -208,3 +208,57 @@ test('upgrade the two-provider database and persist a four-ball live Groq group 
     ['Gemini', 'Groq', 'Groq', 'Groq', 'Groq'],
   )
 })
+
+test('Groq echo is resolved once and only with the stored value', async () => {
+  const model = (value: string) =>
+    createModel(
+      { GROQ_API_KEY: 'test' },
+      async () => groq('Rohit Sharma leads with [runs]' + value + ' runs.'),
+      { hosted: true },
+    )
+  assert.equal((await ask(model('4'))).answer, 'Rohit Sharma leads with 4 runs.')
+  for (const wrong of ['40', '5', '4/0', '4.2', ' 99', '4 [runs]']) {
+    await assert.rejects(ask(model(wrong)), { status: 503 })
+  }
+})
+
+test('Groq background traffic leaves space for questions and moderation', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 })
+  let calls = 0
+  const model = createModel(
+    { GROQ_API_KEY: 'test' },
+    async (_, init) => {
+      calls++
+      const body = JSON.parse(String(init?.body))
+      if (body.response_format) return groq('{"verdict":"allow"}')
+      return groq(answer)
+    },
+    { hosted: true },
+  )
+  const comment = () => model('Comment', 'ball', { commentary: null })
+  for (let i = 0; i < 6; i++) await comment()
+  assert.equal(model.batchSize?.(true), 1)
+  await assert.rejects(comment(), /unavailable/)
+  assert.equal(calls, 6)
+  assert.equal((await ask(model)).provider, 'Groq')
+  assert.equal(await moderatorFor(model)('Great!'), true)
+  await ask(model)
+  await ask(model)
+  await assert.rejects(ask(model), { status: 503 })
+  assert.equal(calls, 10)
+  t.mock.timers.tick(60000)
+  assert.equal(model.batchSize?.(true), 4)
+  assert.equal((await comment())?.provider, 'Groq')
+})
+
+test('low remaining Groq daily allowance routes background work to Ollama while Groq still answers', async () => {
+  const model = createModel({ GROQ_API_KEY: 'test' }, async (url) => {
+    if (new URL(String(url)).hostname !== 'api.groq.com') return local('Rohit Sharma scored four.')
+    const response = groq(answer)
+    response.headers.set('x-ratelimit-remaining-requests', '10')
+    return response
+  })
+  assert.equal((await ask(model)).provider, 'Groq')
+  assert.equal((await model('Comment', 'ball', { commentary: null }))?.provider, 'Ollama')
+  assert.equal((await ask(model)).provider, 'Groq')
+})

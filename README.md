@@ -249,10 +249,18 @@ uses the supplied `PORT` and sets Secure cookies. For a local production preview
 | `GROQ_API_KEY`, `GROQ_MODEL` | Optional second cloud provider. The default is `openai/gpt-oss-20b`. The host can use Groq alone if Gemini is unconfigured. |
 | `OLLAMA_URL`, `OLLAMA_MODEL` | Hosted mode skips Ollama unless a URL is set. Use a private endpoint reachable from the host. For local-model-only hosting, set `AI_PROVIDER=ollama` and supply the endpoint. |
 | `GEMINI_RPM`, `GEMINI_DAILY_LIMIT` | Optional maximum calls per rolling minute and UTC day. Empty leaves the corresponding cap disabled. Zero skips Gemini. |
-| `GROQ_RPM`, `GROQ_DAILY_LIMIT` | Independent caps with the same units. Zero skips Groq. |
+| `GROQ_RPM`, `GROQ_DAILY_LIMIT` | The default GPT-OSS 20B model uses a cap of 10 requests per minute. The daily cap is optional. Zero skips Groq. |
+| `GROQ_INTERACTIVE_RESERVE` | When Groq reports this many daily requests left, background tasks pause on Groq. Defaults to 10 for GPT-OSS 20B and 0 for other models. Set to 0 to disable the reserve. |
 | `TRUST_PROXY_HOPS` | Defaults to 0. Set to 1 only behind exactly one trusted proxy that sets the client IP and prevents direct access. Use the actual fixed proxy count on other hosts. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | See Step 9 for hosted push notifications. |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Optional private credentials for first-time admin provisioning. |
+
+By default, after six Groq calls in a rolling minute the server routes commentary,
+recaps and their retries to Ollama. Q&A and moderation can use the remaining four
+calls. With a custom minute cap the background cutoff is 60% rounded up. At low
+daily allowance, the server checks for replenishment on interactive responses or
+after 15 minutes. Keep Ollama running for background coverage. Without a reachable
+fallback, some commentary may be missing while Groq is reserved.
 
 The caps are shared across AI tasks in one process and reset on restart. Configure
 provider-side spending limits separately. On HTTP 429 the server respects the affected

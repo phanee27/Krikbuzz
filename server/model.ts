@@ -16,20 +16,34 @@ export type Generate = ((
 
 // Share each provider's quota across tasks without pausing the other providers.
 function cloudBudget(env: NodeJS.ProcessEnv, provider: 'GEMINI' | 'GROQ') {
-  function limit(name: string) {
+  function limit(name: string, fallback = Infinity) {
     const value = env[name]
-    if (!value?.trim()) return Infinity
+    if (!value?.trim()) return fallback
     const n = Number(value)
     if (!Number.isSafeInteger(n) || n < 0) throw Error('Invalid ' + name)
     return n
   }
-  const perMinute = limit(provider + '_RPM')
+  const freeGroq =
+    provider === 'GROQ' &&
+    (!env.GROQ_MODEL?.trim() || env.GROQ_MODEL.trim() === 'openai/gpt-oss-20b')
+  const perMinute = limit(provider + '_RPM', freeGroq ? 10 : Infinity)
+  // Protect interactive traffic from simulator, recap and recovery bursts.
+  const backgroundLimit = provider === 'GROQ' ? Math.ceil(perMinute * 0.6) : perMinute
+  const dailyReserve =
+    provider === 'GROQ' ? limit('GROQ_INTERACTIVE_RESERVE', freeGroq ? 10 : 0) : 0
+  let reserveUntil = 0
+  function observe(headers: Headers) {
+    const remaining = headers.get('x-ratelimit-remaining-requests')
+    if (remaining === null || !dailyReserve) return
+    // Refresh from interactive requests or a periodic probe as the bucket refills.
+    reserveUntil = Number(remaining) <= dailyReserve ? Date.now() + 15 * 60000 : 0
+  }
   const perDay = limit(provider + '_DAILY_LIMIT')
   const recent: number[] = []
   let day = 0
   let requests = 0
   let retryAfter = 0
-  function available() {
+  function available(background = false) {
     const now = Date.now()
     if (env.AI_PROVIDER === 'ollama' || now < retryAfter) return false
     const today = Math.floor(now / 86400000)
@@ -38,10 +52,11 @@ function cloudBudget(env: NodeJS.ProcessEnv, provider: 'GEMINI' | 'GROQ') {
       day = today
     }
     while (recent.length && recent[0] <= now - 60000) recent.shift()
+    if (background && (now < reserveUntil || recent.length >= backgroundLimit)) return false
     return requests < perDay && recent.length < perMinute
   }
-  function take() {
-    if (!available()) return false
+  function take(background = false) {
+    if (!available(background)) return false
     requests++
     if (perMinute !== Infinity) recent.push(Date.now())
     return true
@@ -69,7 +84,7 @@ function cloudBudget(env: NodeJS.ProcessEnv, provider: 'GEMINI' | 'GROQ') {
     } else if ([401, 403, 404].includes(response.status)) pause(60000)
     throw Error('Cloud model unavailable')
   }
-  return { available, take, pause, unavailable }
+  return { available, take, pause, unavailable, observe }
 }
 
 export function createModel(env = process.env, request = fetch, { hosted = false } = {}): Generate {
@@ -167,7 +182,8 @@ export function createModel(env = process.env, request = fetch, { hosted = false
       }
     }
 
-    if (groqKey && groq.take()) {
+    const background = !('answer' in fields || 'verdict' in fields)
+    if (groqKey && groq.take(background)) {
       try {
         const strict = /^openai\/gpt-oss-(20|120)b$/.test(groqModel)
         const format = strict
@@ -203,6 +219,7 @@ export function createModel(env = process.env, request = fetch, { hosted = false
             ...(!plain && { response_format: format }),
           }),
         })
+        groq.observe(response.headers)
         if (!response.ok) await groq.unavailable(response)
         const data = await response.json()
         const choice = data.choices?.[0]
@@ -280,7 +297,7 @@ export function createModel(env = process.env, request = fetch, { hosted = false
   generate.batchSize = (watching) => {
     if (key && gemini.available()) return watching ? 1 : 8
     // At one ball every 2.5 s, four per call leaves room for interactive requests.
-    if (groqKey && groq.available()) return watching ? 4 : 8
+    if (groqKey && groq.available(true)) return watching ? 4 : 8
     return 1
   }
   return generate

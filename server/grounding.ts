@@ -28,7 +28,15 @@ export const writingRules =
 // The model chooses its wording and the location of each reference. Only the
 // server can insert a number. Unknown or missing required references fail closed.
 export function grounded(text: string, facts: Facts, required: string[] = []) {
-  const draft = clean(text, JSON.stringify(facts), 360).replace(/\[(\d+(?:[./]\d+)*)\]/g, '$1')
+  const draft = clean(text, JSON.stringify(facts), 360)
+    .replace(/\[(\d+(?:[./]\d+)*)\]/g, '$1')
+    // Groq can echo both a reference and its value, e.g. "[runs]37".
+    // Drop the echo only on a complete, exact match to the referenced field.
+    .replace(/\[([a-zA-Z]+)\]\s*(\d+(?:[./]\d+)*)(?![\w/])/g, (_, key, value) => {
+      if (!Object.hasOwn(facts, key) || String(facts[key]) !== value)
+        throw Error('Mismatched reference value')
+      return '[' + key + ']'
+    })
   // Some smaller models copy a literal figure. Normalize it only when it
   // identifies exactly one field. Never match part of a score or decimal.
   const line = draft.replace(/(?<![\w.+-])\d+(?:[./]\d+)*(?![\w/])/g, (token) => {

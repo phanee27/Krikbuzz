@@ -168,7 +168,9 @@ and recaps with GPT-OSS 20B and 120B. Other configured Groq models need JSON mod
 The server validates drafts from every provider with the same task-specific checks.
 
 The two cloud providers have separate rolling-minute and UTC-day caps across all
-tasks in this process. An HTTP 429 pauses only the affected provider. The server
+tasks in this process. Background work stops using Groq at 60% of the minute cap
+or when the remaining daily request header reaches the configured reserve. This
+leaves capacity for questions and moderation. An HTTP 429 pauses only the affected provider. The server
 reads Retry-After and Gemini's RetryInfo delay, including quota resets longer than
 a minute. A failed Ollama connection pauses local requests for ten seconds. Counters
 reset on restart. Each cloud key goes only to its provider's fixed API endpoint.
@@ -217,8 +219,9 @@ to write the answer. Unrecognized questions go to the model with no facts and a
 request for a refusal. If neither provider produces acceptable text the API returns 503.
 
 [grounding.ts](server/grounding.ts) resolves numeric references such as `[runs]`
-against the selected facts. A literal figure is accepted only if it matches a unique
-field. The checks reject missing required references, unknown numbers, conflicting
+against the selected facts. When a model repeats the value immediately after its key,
+the server merges them only if the full value matches that specific field. A standalone
+literal figure must match a unique field. The checks reject missing required references, unknown numbers, conflicting
 units and unrelated roster names. These checks cannot verify every implication in
 natural language. Unfamiliar questions, ambiguous names and small local models can
 lead to refusals, failed validation or misleading wording.
