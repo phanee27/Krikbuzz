@@ -198,11 +198,13 @@ The server checks generated figures against the scorecard. If no provider return
 acceptable text, the score and delivery records keep updating, the missing commentary
 or recap stays absent, and questions return HTTP 503 with a retry message. On reconnect,
 `GET /api/matches/demo/insights` restores recent commentary and the latest recap.
-The demo runs even without viewers. At the normal pace it generates 34,560 deliveries
-per day. With no viewers the cloud providers group up to eight deliveries per request.
-With viewers Gemini processes individual deliveries. When Groq is the active provider,
-four deliveries share a request, usually six requests per minute. The first line in
-a group can wait about 7.5 seconds plus generation time. Scores appear immediately.
+The demo keeps scoring when nobody is connected. Cloud commentary, recaps and
+recovery wait for a live viewer. The first live batch can include the last five
+recent idle balls. Then six deliveries share one cloud request, typically four
+requests per minute. The first ball in a full batch waits about 12.5 seconds plus
+generation time. Scores appear immediately. Each line is checked independently.
+The server can reuse a verified answer for 30 seconds only if the match, innings,
+question and newly retrieved facts still match. It never substitutes scripted text.
 Recaps, questions, moderation and retries also consume quota. Compare the expected
 traffic with the [Groq limits for your account](https://console.groq.com/settings/limits).
 See Step 10 to cap usage.
@@ -259,19 +261,19 @@ uses the supplied `PORT` and sets Secure cookies. For a local production preview
 | `AI_PROVIDER`, `GEMINI_API_KEY` | Use `auto` and the server-side key for Gemini. |
 | `GROQ_API_KEY`, `GROQ_MODEL` | Optional second cloud provider. The default is `openai/gpt-oss-20b`. The host can use Groq alone if Gemini is unconfigured. |
 | `OLLAMA_URL`, `OLLAMA_MODEL` | Hosted mode skips Ollama unless a URL is set. Use a private endpoint reachable from the host. For local-model-only hosting, set `AI_PROVIDER=ollama` and supply the endpoint. |
-| `GEMINI_RPM`, `GEMINI_DAILY_LIMIT` | Optional maximum calls per rolling minute and UTC day. Empty leaves the corresponding cap disabled. Zero skips Gemini. |
-| `GROQ_RPM`, `GROQ_DAILY_LIMIT` | The default GPT-OSS 20B model uses a cap of 10 requests per minute. The daily cap is optional. Zero skips Groq. |
-| `GROQ_INTERACTIVE_RESERVE` | When Groq reports this many daily requests left, background tasks pause on Groq. Defaults to 10 for GPT-OSS 20B and 0 for other models. Set to 0 to disable the reserve. |
+| `GEMINI_RPM`, `GEMINI_DAILY_LIMIT` | Defaults to 10 calls per rolling minute and 500 per UTC day. Zero skips Gemini. |
+| `GROQ_RPM`, `GROQ_DAILY_LIMIT` | Both models share a 10 calls/minute cap. Daily cap optional. Zero skips Groq. |
+| `GROQ_120B_FALLBACK` | With the default 20B model, try Groq GPT-OSS 120B on throttling or low allowance. Set to `false` to disable. |
+| `GEMINI_INTERACTIVE_RESERVE`, `GROQ_INTERACTIVE_RESERVE` | Reserve 40 and 10 daily calls respectively for Q&A and moderation, capped at 20% of a configured daily cap. Groq also checks each model's remaining allowance against its full reserve. Zero disables that reserve. |
 | `TRUST_PROXY_HOPS` | Defaults to 0. Set to 1 only behind exactly one trusted proxy that sets the client IP and prevents direct access. Use the actual fixed proxy count on other hosts. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | See Step 9 for hosted push notifications. |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Optional private credentials for first-time admin provisioning. |
 
-By default, after six Groq calls in a rolling minute the server routes commentary,
-recaps and their retries to Ollama. Q&A and moderation can use the remaining four
-calls. With a custom minute cap the background cutoff is 60% rounded up. At low
-daily allowance, the server checks for replenishment on interactive responses or
-after 15 minutes. Keep Ollama running for background coverage. Without a reachable
-fallback, some commentary may be missing while Groq is reserved.
+Background work stops using each cloud provider after 60% of its rolling
+minute cap (rounded up). Interactive tasks can use the remaining capacity.
+Each Groq model has its own cooldown. If a model reports low daily allowance,
+the server checks for replenishment on interactive responses or after 15 minutes.
+If all capacity is exhausted, some commentary may be delayed or missing.
 
 The caps are shared across AI tasks in one process and reset on restart. Configure
 provider-side spending limits separately. On HTTP 429 the server respects the affected
@@ -347,3 +349,4 @@ Multi-server broadcasting is pending.
 - Step 10. Codex assisted with idle commentary batching, quota controls, persistent retries, request limits, hosted startup and production tests.
 - Step 10 extension. Codex assisted with Groq fallback, per-provider quotas, commentary grouping, the provider migration and verification.
 - Step 11. Codex assisted with repository checks, a clean build from GitHub and the free web service configuration.
+- Step 12. Codex assisted with viewer-aware batching, Groq model fallback, question caching and regression tests.

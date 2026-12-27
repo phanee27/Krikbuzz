@@ -54,7 +54,7 @@ test('independent quotas honor Gemini retry metadata and Groq Retry-After', asyn
   t.mock.timers.enable({ apis: ['Date'], now: 1000 })
   let google = 0,
     groqCalls = 0
-  const model = createModel(env, async (url) => {
+  const model = createModel({ ...env, GROQ_120B_FALLBACK: 'false' }, async (url) => {
     const host = new URL(String(url)).hostname
     if (host.includes('googleapis')) {
       if (++google === 1)
@@ -237,7 +237,7 @@ test('Groq background traffic leaves space for questions and moderation', async 
   )
   const comment = () => model('Comment', 'ball', { commentary: null })
   for (let i = 0; i < 6; i++) await comment()
-  assert.equal(model.batchSize?.(true), 1)
+  assert.equal(model.batchSize?.(true), 0)
   await assert.rejects(comment(), /unavailable/)
   assert.equal(calls, 6)
   assert.equal((await ask(model)).provider, 'Groq')
@@ -247,12 +247,12 @@ test('Groq background traffic leaves space for questions and moderation', async 
   await assert.rejects(ask(model), { status: 503 })
   assert.equal(calls, 10)
   t.mock.timers.tick(60000)
-  assert.equal(model.batchSize?.(true), 4)
+  assert.equal(model.batchSize?.(true), 6)
   assert.equal((await comment())?.provider, 'Groq')
 })
 
 test('low remaining Groq daily allowance routes background work to Ollama while Groq still answers', async () => {
-  const model = createModel({ GROQ_API_KEY: 'test' }, async (url) => {
+  const model = createModel({ GROQ_API_KEY: 'test', GROQ_120B_FALLBACK: 'false' }, async (url) => {
     if (new URL(String(url)).hostname !== 'api.groq.com') return local('Rohit Sharma scored four.')
     const response = groq(answer)
     response.headers.set('x-ratelimit-remaining-requests', '10')
@@ -261,4 +261,51 @@ test('low remaining Groq daily allowance routes background work to Ollama while 
   assert.equal((await ask(model)).provider, 'Groq')
   assert.equal((await model('Comment', 'ball', { commentary: null }))?.provider, 'Ollama')
   assert.equal((await ask(model)).provider, 'Groq')
+})
+
+test('Groq 120B handles 20B throttling, respects the combined cap and never bypasses a block', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 })
+  const calls: string[] = []
+  const model = createModel(
+    { GROQ_API_KEY: 'test', GROQ_RPM: '3' },
+    async (_, init) => {
+      calls.push(JSON.parse(String(init?.body)).model)
+      if (calls.length === 1)
+        return new Response(null, { status: 429, headers: { 'Retry-After': '75.5' } })
+      if (calls.length === 4)
+        return Response.json({ choices: [{ finish_reason: 'content_filter' }] })
+      return groq(answer)
+    },
+    { hosted: true },
+  )
+  assert.equal((await ask(model)).provider, 'Groq')
+  assert.equal((await ask(model)).provider, 'Groq')
+  await assert.rejects(ask(model), { status: 503 })
+  t.mock.timers.tick(75500)
+  await assert.rejects(ask(model), { status: 503 })
+  assert.deepEqual(calls, [
+    'openai/gpt-oss-20b',
+    'openai/gpt-oss-120b',
+    'openai/gpt-oss-120b',
+    'openai/gpt-oss-20b',
+  ])
+})
+
+test('daily reserve on 20B uses 120B for background only', async () => {
+  const calls: string[] = []
+  const model = createModel(
+    { GROQ_API_KEY: 'test' },
+    async (_, init) => {
+      calls.push(JSON.parse(String(init?.body)).model)
+      const response = groq(answer)
+      response.headers.set('x-ratelimit-remaining-requests', '9')
+      return response
+    },
+    { hosted: true },
+  )
+  await ask(model)
+  await model('Comment', 'ball', { commentary: null })
+  assert.equal(model.batchSize?.(true), 0)
+  await ask(model)
+  assert.deepEqual(calls, ['openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'])
 })

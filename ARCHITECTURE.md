@@ -168,9 +168,10 @@ and recaps with GPT-OSS 20B and 120B. Other configured Groq models need JSON mod
 The server validates drafts from every provider with the same task-specific checks.
 
 The two cloud providers have separate rolling-minute and UTC-day caps across all
-tasks in this process. Background work stops using Groq at 60% of the minute cap
-or when the remaining daily request header reaches the configured reserve. This
-leaves capacity for questions and moderation. An HTTP 429 pauses only the affected provider. The server
+tasks in this process. Background work pauses at 60% of either minute cap or at the daily
+interactive reserve. Groq 20B can switch to 120B on rate limits or a low
+remaining allowance. The models share app caps and have independent cooldowns. This
+leaves capacity for questions and moderation. An HTTP 429 pauses only the affected model. The server
 reads Retry-After and Gemini's RetryInfo delay, including quota resets longer than
 a minute. A failed Ollama connection pauses local requests for ten seconds. Counters
 reset on restart. Each cloud key goes only to its provider's fixed API endpoint.
@@ -193,17 +194,18 @@ Hosted mode requires an explicit Ollama endpoint for local-model fallback.
    section separately to reduce confusion between figures. A `summary` event includes
    the innings number so a delayed recap cannot replace a newer one.
 
-With no connected spectators, up to eight deliveries share a single Gemini or Groq
-request. With spectators, Gemini and Ollama process each new delivery individually.
-Groq groups up to four to reduce requests while keeping scores immediate. Each
-grouped line is verified against its own delivery. The timer flushes partial groups
-after 20 seconds when idle or 10 seconds for live Groq groups. Innings end and
-graceful shutdown also flush pending work. Up to eight jobs run with up to 32 waiting.
+The cloud worker waits for a live WebSocket viewer. It keeps up to five recent
+idle balls for the first live group and defers the latest idle recap in memory.
+Groups of six share one request. A timer flushes partial groups after 15 seconds,
+and innings end also flushes them. Ollama handles individual deliveries. Each line
+is verified independently. Rejected lines can go to local Ollama or wait in the
+database without triggering a burst of cloud calls. Up to eight jobs run with up
+to 32 waiting.
 
 The same transaction that inserts a delivery schedules a recovery check 45 seconds
 later. Saving valid text or receiving a safety block clears the due date. A task every
-ten seconds claims up to eight due rows with `FOR UPDATE SKIP LOCKED` using a partial
-index. It releases locks before generation and allows one more recovery attempt two
+ten seconds checks capacity and claims up to eight due rows, newest first, with
+`FOR UPDATE SKIP LOCKED`. Cloud backfill is limited to one group per minute. It releases locks before generation and allows one more recovery attempt two
 minutes later. A conditional update lets only the first saved line broadcast. Missing
 lines survive restarts as pending work until these attempts are spent. Recaps remain
 best effort. Reconnection restores recent lines without advancing the delivery cursor.
@@ -213,7 +215,10 @@ best effort. Reconnection restores recent lines without advancing the delivery c
 [questions.ts](server/questions.ts) reads one stored scorecard and its sequence.
 Identical in-flight questions share work only for the same match and sequence. At
 most 16 distinct questions run at once. The server discards the shared promise when
-it settles. Delivery queries use the same innings and stop at that sequence. The server selects
+it settles. A separate cache holds up to 128 verified answers for 30 seconds.
+Reuse requires the same match, innings, exact question and fresh evidence,
+including any required figures and names. Failures and refusals are never cached.
+Delivery queries use the same innings and stop at that sequence. The server selects
 facts for the topic and calculates statistics, including ties, before asking the model
 to write the answer. Unrecognized questions go to the model with no facts and a
 request for a refusal. If neither provider produces acceptable text the API returns 503.

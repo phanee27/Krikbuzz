@@ -9,9 +9,11 @@ export type Generate = ((
   fields: Fields,
   temperature?: number,
   verify?: (draft: Text) => Text,
-  mode?: 'normal' | 'batch',
+  mode?: 'normal' | 'batch' | 'local',
 ) => Promise<(Text & { provider: Provider }) | null>) & {
+  // Zero defers work to PostgreSQL. One means individual local generation.
   batchSize?: (watching: boolean) => number
+  localReady?: () => boolean
 }
 
 // Share each provider's quota across tasks without pausing the other providers.
@@ -23,68 +25,78 @@ function cloudBudget(env: NodeJS.ProcessEnv, provider: 'GEMINI' | 'GROQ') {
     if (!Number.isSafeInteger(n) || n < 0) throw Error('Invalid ' + name)
     return n
   }
-  const freeGroq =
-    provider === 'GROQ' &&
-    (!env.GROQ_MODEL?.trim() || env.GROQ_MODEL.trim() === 'openai/gpt-oss-20b')
-  const perMinute = limit(provider + '_RPM', freeGroq ? 10 : Infinity)
-  // Protect interactive traffic from simulator, recap and recovery bursts.
-  const backgroundLimit = provider === 'GROQ' ? Math.ceil(perMinute * 0.6) : perMinute
-  const dailyReserve =
-    provider === 'GROQ' ? limit('GROQ_INTERACTIVE_RESERVE', freeGroq ? 10 : 0) : 0
-  let reserveUntil = 0
-  function observe(headers: Headers) {
-    const remaining = headers.get('x-ratelimit-remaining-requests')
-    if (remaining === null || !dailyReserve) return
-    // Refresh from interactive requests or a periodic probe as the bucket refills.
-    reserveUntil = Number(remaining) <= dailyReserve ? Date.now() + 15 * 60000 : 0
-  }
-  const perDay = limit(provider + '_DAILY_LIMIT')
+  const google = provider === 'GEMINI'
+  const perMinute = limit(provider + '_RPM', 10)
+  const backgroundLimit = Math.ceil(perMinute * 0.6)
+  const perDay = limit(provider + '_DAILY_LIMIT', google ? 500 : Infinity)
+  const dailyReserve = limit(provider + '_INTERACTIVE_RESERVE', google ? 40 : 10)
+  // Keep small operator-supplied caps usable while reserving part for fans.
+  const reserved = Math.min(dailyReserve, Math.floor(perDay * 0.2))
   const recent: number[] = []
   let day = 0
   let requests = 0
-  let retryAfter = 0
-  function available(background = false) {
-    const now = Date.now()
-    if (env.AI_PROVIDER === 'ollama' || now < retryAfter) return false
-    const today = Math.floor(now / 86400000)
-    if (today !== day) {
-      requests = 0
-      day = today
+
+  // Different Groq models have independent cooldowns, but share the app's caps.
+  return function forModel() {
+    let reserveUntil = 0
+    let retryAfter = 0
+    function observe(headers: Headers) {
+      const remaining = headers.get('x-ratelimit-remaining-requests')
+      if (remaining === null) return
+      // A successful last request can exhaust the bucket before a 429.
+      if (remaining === '0') pause(60000)
+      if (!dailyReserve) return
+      reserveUntil = Number(remaining) <= dailyReserve ? Date.now() + 15 * 60000 : 0
     }
-    while (recent.length && recent[0] <= now - 60000) recent.shift()
-    if (background && (now < reserveUntil || recent.length >= backgroundLimit)) return false
-    return requests < perDay && recent.length < perMinute
-  }
-  function take(background = false) {
-    if (!available(background)) return false
-    requests++
-    if (perMinute !== Infinity) recent.push(Date.now())
-    return true
-  }
-  function pause(ms: number) {
-    retryAfter = Math.max(retryAfter, Date.now() + ms)
-  }
-  async function unavailable(response: Response) {
-    if (response.status === 429) {
-      const hint = response.headers.get('retry-after') || ''
-      const delay = /^\d+$/.test(hint) ? Number(hint) * 1000 : Date.parse(hint) - Date.now()
-      const minimum = provider === 'GEMINI' ? 60000 : 1000
-      pause(Number.isFinite(delay) ? Math.max(minimum, delay) : 60000)
-      // Gemini may send its daily reset only in the google.rpc.RetryInfo body.
-      if (provider === 'GEMINI') {
-        const data = await response.json().catch(() => null)
-        const details = data?.error?.details
-        if (Array.isArray(details)) {
-          for (const detail of details) {
-            const match = /^(\d+(?:\.\d+)?)s$/.exec(detail?.retryDelay)
-            if (match) pause(Math.ceil(Number(match[1]) * 1000))
+    function available(background = false) {
+      const now = Date.now()
+      if (env.AI_PROVIDER === 'ollama' || now < retryAfter) return false
+      const today = Math.floor(now / 86400000)
+      if (today !== day) {
+        requests = 0
+        day = today
+      }
+      while (recent.length && recent[0] <= now - 60000) recent.shift()
+      if (
+        background &&
+        (now < reserveUntil || recent.length >= backgroundLimit || requests >= perDay - reserved)
+      )
+        return false
+      return requests < perDay && recent.length < perMinute
+    }
+    function take(background = false) {
+      if (!available(background)) return false
+      requests++
+      recent.push(Date.now())
+      return true
+    }
+    function pause(ms: number) {
+      retryAfter = Math.max(retryAfter, Date.now() + ms)
+    }
+    async function unavailable(response: Response) {
+      if (response.status === 429) {
+        const hint = response.headers.get('retry-after') || ''
+        const delay = /^\d+(?:\.\d+)?$/.test(hint)
+          ? Number(hint) * 1000
+          : Date.parse(hint) - Date.now()
+        const minimum = provider === 'GEMINI' ? 60000 : 1000
+        pause(Number.isFinite(delay) ? Math.max(minimum, delay) : 60000)
+        // Gemini may send its daily reset only in the google.rpc.RetryInfo body.
+        if (provider === 'GEMINI') {
+          const data = await response.json().catch(() => null)
+          const details = data?.error?.details
+          if (Array.isArray(details)) {
+            for (const detail of details) {
+              const match = /^(\d+(?:\.\d+)?)s$/.exec(detail?.retryDelay)
+              if (match) pause(Math.ceil(Number(match[1]) * 1000))
+            }
           }
         }
-      }
-    } else if ([401, 403, 404].includes(response.status)) pause(60000)
-    throw Error('Cloud model unavailable')
+      } else if ([401, 403, 404].includes(response.status)) pause(60000)
+      throw Error('Cloud model unavailable')
+    }
+    return { available, take, pause, unavailable, observe }
   }
-  return { available, take, pause, unavailable, observe }
 }
 
 export function createModel(env = process.env, request = fetch, { hosted = false } = {}): Generate {
@@ -92,8 +104,12 @@ export function createModel(env = process.env, request = fetch, { hosted = false
   const model = env.GEMINI_MODEL || 'gemini-3.1-flash-lite'
   const groqKey = env.GROQ_API_KEY?.trim()
   const groqModel = env.GROQ_MODEL?.trim() || 'openai/gpt-oss-20b'
-  const gemini = cloudBudget(env, 'GEMINI')
-  const groq = cloudBudget(env, 'GROQ')
+  const gemini = cloudBudget(env, 'GEMINI')()
+  const groqBudget = cloudBudget(env, 'GROQ')
+  const groqModels = [groqModel]
+  if (groqModel === 'openai/gpt-oss-20b' && env.GROQ_120B_FALLBACK !== 'false')
+    groqModels.push('openai/gpt-oss-120b')
+  const routes = groqModels.map((model) => ({ model, budget: groqBudget() }))
   const ollama = env.OLLAMA_URL?.trim() || (hosted ? '' : 'http://127.0.0.1:11439')
   let localRetryAfter = 0
 
@@ -144,7 +160,8 @@ export function createModel(env = process.env, request = fetch, { hosted = false
       return AbortSignal.timeout(Math.max(0, Math.min(maxMs, deadline - Date.now())))
     }
 
-    if (key && gemini.take()) {
+    const background = !('answer' in fields || 'verdict' in fields)
+    if (mode !== 'local' && key && gemini.take(background)) {
       try {
         const response = await request(
           'https://generativelanguage.googleapis.com/v1beta/models/' +
@@ -182,8 +199,10 @@ export function createModel(env = process.env, request = fetch, { hosted = false
       }
     }
 
-    const background = !('answer' in fields || 'verdict' in fields)
-    if (groqKey && groq.take(background)) {
+    for (const { model: groqModel, budget: groq } of routes) {
+      if (mode === 'local' || !groqKey || Date.now() >= deadline) break
+      if (!groq.take(background)) continue
+      let limited = false
       try {
         const strict = /^openai\/gpt-oss-(20|120)b$/.test(groqModel)
         const format = strict
@@ -219,7 +238,8 @@ export function createModel(env = process.env, request = fetch, { hosted = false
             ...(!plain && { response_format: format }),
           }),
         })
-        groq.observe(response.headers)
+        limited = response.status === 429
+        if (response.ok) groq.observe(response.headers)
         if (!response.ok) await groq.unavailable(response)
         const data = await response.json()
         const choice = data.choices?.[0]
@@ -227,11 +247,13 @@ export function createModel(env = process.env, request = fetch, { hosted = false
         if (choice?.finish_reason !== 'stop') throw Error('Incomplete response')
         return parse(choice.message.content, 'Groq')
       } catch {
+        if (limited) continue
         if (mode === 'batch') groq.pause(10000)
+        break
       }
     }
 
-    // The worker splits failed cloud batches into individual local jobs.
+    // The worker can retry failed lines locally without re-entering the cloud chain.
     if (mode === 'batch' || !ollama || Date.now() < localRetryAfter)
       throw Error('Provider unavailable')
     const signal = timeout(8000)
@@ -294,11 +316,16 @@ export function createModel(env = process.env, request = fetch, { hosted = false
       return parse(retry, 'Ollama')
     }
   }
+  const localReady = () => !!ollama && Date.now() >= localRetryAfter
+  generate.localReady = localReady
   generate.batchSize = (watching) => {
-    if (key && gemini.available()) return watching ? 1 : 8
-    // At one ball every 2.5 s, four per call leaves room for interactive requests.
-    if (groqKey && groq.available(true)) return watching ? 4 : 8
-    return 1
+    if (!watching && env.AI_PROVIDER !== 'ollama' && (key || groqKey)) return 0
+    if (
+      (key && gemini.available(true)) ||
+      (groqKey && routes.some((r) => r.budget.available(true)))
+    )
+      return 6
+    return localReady() ? 1 : 0
   }
   return generate
 }

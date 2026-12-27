@@ -119,22 +119,26 @@ test('top scorer handles zero and tied scores without naming a false winner', as
   )
 })
 
-test('idle commentary groups eight deliveries, verifies each line and switches to live generation', async (t) => {
+test('idle balls defer without spending retries, then backfill once and batch live Gemini lines', async (t) => {
   const db = await openDatabase(undefined, 'memory://')
   t.after(() => db.close())
   t.mock.method(Math, 'random', () => 0.78)
   let watching = false
   let bad = false
   const inputs: object[] = []
-  const generate = createModel({ GEMINI_API_KEY: 'test' }, async (url, init) => {
-    const input = JSON.parse(JSON.parse(String(init?.body)).contents[0].parts[0].text)
-    inputs.push(input)
-    const line = (name: string) => name + ' scored four.'
-    if (input.batter) return gemini(line(input.batter))
-    const lines = Object.fromEntries(Object.keys(input).map((k) => [k, line(input[k].batter)]))
-    if (bad) lines.ball0 = 'Rohit Sharma hits a six.'
-    return gemini(JSON.stringify(lines))
-  })
+  const generate = createModel(
+    { GEMINI_API_KEY: 'test' },
+    async (url, init) => {
+      const input = JSON.parse(JSON.parse(String(init?.body)).contents[0].parts[0].text)
+      inputs.push(input)
+      const line = (name: string) => name + ' scored four.'
+      if (input.batter) return gemini(line(input.batter))
+      const lines = Object.fromEntries(Object.keys(input).map((k) => [k, line(input[k].batter)]))
+      if (bad) lines.ball0 = 'Rohit Sharma hits a six.'
+      return gemini(JSON.stringify(lines))
+    },
+    { hosted: true },
+  )
   const events: Parameters<Publish>[0][] = []
   const worker = withInsights(
     db,
@@ -148,23 +152,77 @@ test('idle commentary groups eight deliveries, verifies each line and switches t
   assert.equal(events.length, 7)
   await deliver()
   await worker.drain()
+  await db.query('UPDATE balls SET commentary_due_at=now()')
+  await worker.recover()
+  assert.equal(inputs.length, 0)
+  assert.ok(
+    (await db.query('SELECT commentary_retries FROM balls')).every(
+      (b) => b.commentary_retries === 0,
+    ),
+  )
+  watching = true
+  await worker.recover()
+  await worker.drain()
   assert.equal(inputs.length, 1)
   assert.equal(Object.keys(inputs[0]).length, 8)
   assert.equal(events.filter((e) => e.type === 'commentary').length, 8)
   bad = true
-  await deliver()
-  await deliver()
+  for (let i = 0; i < 6; i++) await deliver()
   await worker.drain()
-  assert.equal(inputs.length, 3)
-  watching = true
-  await deliver()
-  assert.equal(inputs.length, 4)
+  assert.equal(inputs.length, 2)
+  assert.equal(Object.keys(inputs[1]).length, 6)
+  const balls = await readBalls(db, 'demo', 8, 14)
+  assert.equal(balls[0].commentary, null)
+  assert.ok(balls.slice(1).every((b) => b.provider === 'Gemini' && b.commentary?.includes('four')))
+  await db.query('UPDATE balls SET commentary_due_at=now() WHERE seq=9')
+  await worker.recover()
   await worker.drain()
+  assert.equal(inputs.length, 2)
+})
+
+test('a failed live batch makes no per-ball cloud retries or claims during cooldown', async (t) => {
+  const db = await openDatabase(undefined, 'memory://')
+  t.after(() => db.close())
+  let calls = 0
+  const model = createModel(
+    { GEMINI_API_KEY: 'test' },
+    async () => {
+      calls++
+      return new Response(null, { status: 429 })
+    },
+    { hosted: true },
+  )
+  const worker = withInsights(db, () => {}, model)
+  for (let i = 0; i < 12; i++) await advance(db, true, worker.publish)
+  await worker.drain()
+  await db.query('UPDATE balls SET commentary_due_at=now()')
+  await worker.recover()
+  await worker.drain()
+  assert.equal(calls, 1)
   assert.ok(
-    (await readBalls(db, 'demo', 0, 11)).every(
-      (b) => b.provider === 'Gemini' && b.commentary?.includes('four'),
+    (await db.query('SELECT * FROM balls')).every(
+      (b) => b.commentary_retries === 0 && b.commentary_due_at && b.commentary === null,
     ),
   )
+  assert.equal(model.batchSize?.(true), 0)
+})
+
+test('Gemini preserves the interactive reserve across minute and day caps', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 })
+  const model = createModel(
+    { GEMINI_API_KEY: 'test', GEMINI_DAILY_LIMIT: '10', GEMINI_INTERACTIVE_RESERVE: '2' },
+    async () => gemini('generated'),
+    { hosted: true },
+  )
+  const background = () => model('Comment', 'ball', { commentary: null })
+  for (let i = 0; i < 6; i++) await background()
+  await assert.rejects(background())
+  t.mock.timers.tick(60000)
+  await background()
+  await background()
+  await assert.rejects(background())
+  for (let i = 0; i < 2; i++) await model('Ask', 'score', { answer: null })
+  await assert.rejects(model('Ask', 'score', { answer: null }))
 })
 
 test('recover missed lines after a restart, bound attempts and leave safety stops alone', async (t) => {
@@ -252,7 +310,7 @@ test('maintenance expires only old sessions and preserves all deliveries', async
   assert.equal((await readBalls(db, 'demo', 0, 1)).length, 1)
 })
 
-test('production API limits expensive requests and coalesces only identical in-flight questions', async (t) => {
+test('production API limits requests, shares in-flight answers and invalidates changed facts', async (t) => {
   const db = await openDatabase(undefined, 'memory://')
   const gate = Promise.withResolvers<void>()
   let calls = 0
@@ -304,12 +362,15 @@ test('production API limits expensive requests and coalesces only identical in-f
     ),
     ['4/0', '4/0', '8/0'],
   )
-  await ask()
+  assert.equal((await (await ask()).json()).answer, '8/0')
+  assert.equal(calls, 2)
+  await advance(db, true)
+  assert.equal((await (await ask()).json()).answer, '12/0')
   assert.equal(calls, 3)
   for (const [path, count] of [
     ['/auth/signup', 12],
     ['/auth/login', 15],
-    ['/matches/demo/ask', 26],
+    ['/matches/demo/ask', 25],
   ] as const) {
     for (let i = 0; i < count; i++) assert.equal((await post(path)).status, 400)
     const limited = await post(path)
@@ -321,4 +382,47 @@ test('production API limits expensive requests and coalesces only identical in-f
   assert.equal(health.status, 200)
   assert.equal(health.headers.get('x-content-type-options'), 'nosniff')
   assert.match(health.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/)
+})
+
+test('the first viewer gets the latest idle balls in one live request', async (t) => {
+  const db = await openDatabase(undefined, 'memory://')
+  t.after(() => db.close())
+  t.mock.method(Math, 'random', () => 0.78)
+  let watching = false
+  let calls = 0
+  const model = createModel(
+    { GEMINI_API_KEY: 'test' },
+    async (_, init) => {
+      calls++
+      const input = JSON.parse(JSON.parse(String(init?.body)).contents[0].parts[0].text)
+      return gemini(
+        JSON.stringify(
+          Object.fromEntries(
+            Object.entries(input).map(([key, facts]) => [
+              key,
+              (facts as { batter: string }).batter + ' scores four.',
+            ]),
+          ),
+        ),
+      )
+    },
+    { hosted: true },
+  )
+  const worker = withInsights(
+    db,
+    () => {},
+    model,
+    () => watching,
+  )
+  for (let i = 0; i < 10; i++) await advance(db, true, worker.publish)
+  assert.equal(calls, 0)
+  watching = true
+  await advance(db, true, worker.publish)
+  assert.equal(calls, 1)
+  await worker.drain()
+  const balls = await readBalls(db, 'demo', 0, 11)
+  assert.deepEqual(
+    balls.filter((b) => b.provider).map((b) => b.seq),
+    [6, 7, 8, 9, 10, 11],
+  )
 })

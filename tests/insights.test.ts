@@ -184,7 +184,7 @@ test(
     const events: Parameters<Publish>[0][] = []
     const inputs: object[] = []
     let offline = false
-    const model = createModel({ GEMINI_API_KEY: 'test' }, async (url, init) => {
+    const model = createModel({ GEMINI_API_KEY: 'test', GEMINI_RPM: '60' }, async (url, init) => {
       if (offline) throw Error('No provider')
       const body = JSON.parse(String(init?.body))
       const data = JSON.parse(body.contents[0].parts[0].text)
@@ -207,6 +207,8 @@ test(
           : 'Rohit Sharma finds the boundary for four!',
       )
     })
+    // Exercise individual callbacks completing out of order; batching is tested separately.
+    model.batchSize = () => 1
     const insights = withInsights(db, (e) => events.push(e), model)
     const server = createApp(db, insights.publish, { generate: model }).listen(0, '127.0.0.1')
     t.after(async () => {

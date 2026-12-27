@@ -70,7 +70,7 @@ function eventFacts(ball: Delivery) {
 const instructions =
   'Write original live cricket commentary in a single short sentence. Use the player name and exact outcome. Only describe this delivery. No shot, direction, speed or totals.'
 
-export async function generateCommentary(ball: Delivery, generate: Generate) {
+export async function generateCommentary(ball: Delivery, generate: Generate, localOnly = false) {
   const input = eventFacts(ball)
   return generate(
     instructions + (!('runsOnThisBall' in input) ? ' No numbers.' : ''),
@@ -78,6 +78,7 @@ export async function generateCommentary(ball: Delivery, generate: Generate) {
     { commentary: null },
     0.5,
     (draft) => ({ commentary: checkLine(draft.commentary, ball) }),
+    localOnly ? 'local' : 'normal',
   )
 }
 
@@ -166,7 +167,11 @@ export function withInsights(
   const jobs = new Set<Promise<void>>()
   const waiting: (() => Promise<void>)[] = []
   const group: PendingBall[] = []
+  const recentIdle: LiveBall[] = []
   let flushTimer: NodeJS.Timeout | undefined
+  let nextBackfill = 0
+  const deferredRecaps = new Map<string, LiveBall>()
+  const capacity = (matchId: string) => generate.batchSize?.(hasViewers(matchId)) ?? 1
 
   function schedule(run: () => Promise<void>) {
     if (jobs.size >= 8) {
@@ -202,14 +207,17 @@ export function withInsights(
     ])
   }
 
-  async function comment(ball: PendingBall) {
-    const result = await generateCommentary(ball, generate).catch(() => undefined)
+  async function comment(ball: PendingBall, localOnly = false) {
+    const result = await generateCommentary(ball, generate, localOnly).catch(() => undefined)
     if (result === null) return blocked(ball)
     if (result) await save(ball, result.commentary, result.provider)
   }
 
   function submit(balls: PendingBall[]) {
-    if (balls.length < 2 || (generate.batchSize?.(false) ?? 1) === 1) {
+    if (!balls.length) return
+    const size = capacity(balls[0].matchId)
+    if (!size) return
+    if (balls.length < 2 || size === 1) {
       for (const ball of balls) schedule(() => comment(ball))
       return
     }
@@ -219,7 +227,8 @@ export function withInsights(
       const fields = Object.fromEntries(entries.map(([key]) => [key, null]))
       const result = await generate(
         'Write one line per JSON key. Treat every key as an independent delivery. Never mix details across keys. For each key: ' +
-          instructions,
+          instructions +
+          ' Vary the verbs. Write complete sentences under 12 words. Use digits for runs and no numbers for dots, wickets or extras.',
         JSON.stringify(facts),
         fields,
         0.5,
@@ -236,34 +245,48 @@ export function withInsights(
           try {
             text = checkLine(result[key], ball)
           } catch {
-            // Retry only the rejected delivery with isolated facts.
+            // Leave rejected lines pending for recovery with their own facts.
           }
         }
         if (text && result) await save(ball, text, result.provider)
-        else schedule(() => comment(ball))
+        else if (generate.localReady?.()) schedule(() => comment(ball, true))
       }
     })
   }
 
   function flush() {
     clearTimeout(flushTimer)
+    flushTimer = undefined
     if (group.length) submit(group.splice(0))
   }
 
   // Claim due work in one short statement. Never hold a lock during inference.
-  async function recover() {
-    if (waiting.length || jobs.size >= 4) return
+  async function recover(matchId = 'demo') {
+    if (waiting.length || jobs.size >= 4 || !capacity(matchId)) return
+    const recap = deferredRecaps.get(matchId)
+    if (recap) {
+      deferredRecaps.delete(matchId)
+      schedule(() => summarize(recap))
+    }
+    // Leave room for four live batches per minute and an innings recap.
+    if (Date.now() < nextBackfill || !capacity(matchId)) return
     const rows = await db.query<PendingBall>(
       `WITH due AS (
-        SELECT match_id,seq FROM balls WHERE commentary_due_at <= now()
-        ORDER BY commentary_due_at LIMIT 8 FOR UPDATE SKIP LOCKED
+        SELECT match_id,seq FROM balls WHERE match_id=$1 AND commentary_due_at <= now()
+        ORDER BY seq DESC LIMIT 8 FOR UPDATE SKIP LOCKED
       )
       UPDATE balls b SET commentary_retries = commentary_retries + 1,
         commentary_due_at = CASE WHEN commentary_retries = 0 THEN now() + interval '2 minutes' END
       FROM due WHERE b.match_id=due.match_id AND b.seq=due.seq
       RETURNING b.match_id AS "matchId", b.seq, b.batter, b.bowler, b.outcome,
         b.innings, b.over_no AS "over", b.ball_no AS ball`,
+      [matchId],
     )
+    if (rows.length && generate.batchSize) nextBackfill = Date.now() + 60000
+    for (const row of rows) {
+      const index = recentIdle.findIndex((b) => b.matchId === row.matchId && b.seq === row.seq)
+      if (index !== -1) recentIdle.splice(index, 1)
+    }
     submit(rows)
   }
 
@@ -281,16 +304,36 @@ export function withInsights(
   const publish: Publish = (event) => {
     broadcast(event)
     if (event.type !== 'ball') return
-    const size = generate.batchSize?.(hasViewers(event.matchId)) ?? 1
-    if (size === 1) {
-      schedule(() => comment(event))
-      flush()
-    } else {
-      group.push(event)
-      if (group.length === 1) flushTimer = setTimeout(flush, size * 2500).unref()
-      if (group.length >= size || event.score.finished) flush()
+    const size = capacity(event.matchId)
+    // Idle or quota-limited deliveries already have a durable recovery date.
+    if (!size) {
+      if (event.score.finished) deferredRecaps.set(event.matchId, event)
+      // Keep the visible tail handy. Never generate for an empty room.
+      recentIdle.push(event)
+      if (recentIdle.length > 5) recentIdle.shift()
+      return
     }
-    if (event.score.finished) schedule(() => summarize(event))
+    if (group.length && group[0].matchId !== event.matchId) flush()
+    if (recentIdle.length) {
+      // Fill the first live request with recent, unclaimed deliveries. Stay
+      // well inside the 45-second recovery window even for a partial batch.
+      const tail = recentIdle
+        .splice(0)
+        .filter(
+          (b) =>
+            b.matchId === event.matchId &&
+            b.innings === event.innings &&
+            event.time - b.time < 20000,
+        )
+      if (!group.length && size > 1) group.push(...tail.slice(1 - size))
+    }
+    if (!flushTimer) flushTimer = setTimeout(flush, size * 2500).unref()
+    group.push(event)
+    if (group.length >= size || event.score.finished) flush()
+    if (event.score.finished) {
+      deferredRecaps.delete(event.matchId)
+      schedule(() => summarize(event))
+    }
   }
   return {
     publish,
