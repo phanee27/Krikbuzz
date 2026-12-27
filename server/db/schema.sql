@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires_at timestamptz NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions (expires_at);
+
 -- Keep one current scorecard per match. The simulator will update it in
 -- the same transaction that inserts a ball and advances last_seq.
 CREATE TABLE IF NOT EXISTS matches (
@@ -47,6 +49,11 @@ CREATE TABLE IF NOT EXISTS balls (
 -- for history, but only show prose with a recorded generation provider.
 ALTER TABLE balls ADD COLUMN IF NOT EXISTS commentary_provider text
   CHECK (commentary_provider IN ('Gemini','Ollama'));
+-- Older deliveries have no due date. Only new inserts opt into crash recovery.
+ALTER TABLE balls ADD COLUMN IF NOT EXISTS commentary_due_at timestamptz;
+ALTER TABLE balls ADD COLUMN IF NOT EXISTS commentary_retries smallint NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS balls_commentary_due ON balls (commentary_due_at)
+  WHERE commentary_due_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS balls_innings ON balls (match_id, innings, seq);
 
 -- NULL means the over has not been scored. Zero means a scored miss.

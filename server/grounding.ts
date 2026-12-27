@@ -47,7 +47,11 @@ export function grounded(text: string, facts: Facts, required: string[] = []) {
     used.add(key)
     return ' '
   })
-  if (/[\p{N}\[\]]/u.test(rest) || numberWords.test(rest) || required.some((key) => !used.has(key)))
+  if (
+    /[\p{N}\[\]]/u.test(rest) ||
+    numberWords.test(rest.replace(/\bno one\b/gi, '')) ||
+    required.some((key) => !used.has(key))
+  )
     throw Error('Unverified figure')
   const units: Record<string, RegExp> = {
     runs: /^(?:wickets?|overs?|balls?|sixes|fours)\b/i,

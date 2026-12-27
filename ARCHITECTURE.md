@@ -55,6 +55,11 @@ Hosted PostgreSQL lets multiple processes share a single source of match data.
 4. Protected routes look up the session and current user role on every request. This costs
    a database lookup and allows immediate revocation. A supplied Authorization header
    takes priority over the cookie. Logout deletes only that session.
+5. Startup and hourly maintenance use the expiry index to remove up to 1,000 expired
+   sessions at a time. Request limits for signup, login, questions and manual deliveries
+   use per-process IP counters. Forwarded IPs require an explicit trusted proxy count.
+   Hosted mode enforces Secure cookies. The production build restricts scripts and
+   connections to its own origin and prevents iframe embedding.
 
 ## Why delivery numbers and sequence numbers differ
 
@@ -66,7 +71,11 @@ are India batting and even innings are Australia chasing.
 
 The history endpoint captures the latest committed sequence before reading the first page.
 It streams one JSON array in batches of 256 deliveries through that sequence, so new writes
-cannot extend a response indefinitely. Each event includes its delivery time in Unix milliseconds.
+cannot extend a response indefinitely. The initial snapshot and reconnecting insights
+query each read at most 256 recent rows. The demo adds about 1.04 million deliveries
+per 30 days. Preserve all sequences for replay and monitor database and index size.
+A large deployment would need range partitioning or an archive that still serves
+the same cursor contract. Each event includes its delivery time in Unix milliseconds.
 
 ## Scoring
 
@@ -153,8 +162,10 @@ PostgreSQL would continue to supply replay data.
 free-text fields for an innings recap. Only moderation uses a fixed set of verdicts.
 In auto mode the server gives Gemini up to six seconds. A timeout, provider error or
 failed content check can trigger Ollama with an eight-second budget. A Gemini safety
-block ends the request. After HTTP 429 the affected model client skips Gemini for
-one minute. Credentials stay on the server.
+block ends the request. One model client shares the rolling-minute and UTC-day
+caps across all tasks in this process. An HTTP 429 pauses Gemini for at least a minute
+or a longer Retry-After. An unreachable Ollama endpoint gets a ten-second pause.
+Counters reset on restart. Credentials stay on the server.
 
 ### Delivery updates
 
@@ -173,15 +184,26 @@ one minute. Credentials stay on the server.
    section separately to reduce confusion between figures. A `summary` event includes
    the innings number so a delayed recap cannot replace a newer one.
 
-Up to eight commentary and recap jobs run concurrently. Others queue in memory.
-Graceful shutdown drains the queue. A crash can lose unfinished jobs. If generation
-fails, the score continues without that line or recap. Reconnection restores saved
-lines even when the corresponding ball was received before disconnection.
+With no connected spectators, the server can group up to eight deliveries in one
+Gemini request. Each key has its own delivery data and is checked against that ball.
+An idle group flushes after 20 seconds, at innings end, on the first live delivery
+with viewers or on graceful shutdown. Ollama processes individual deliveries.
+Live commentary bypasses the idle group. Up to eight jobs run with up to 32 waiting.
+
+The same transaction that inserts a delivery schedules a recovery check 45 seconds
+later. Saving valid text or receiving a safety block clears the due date. A task every
+ten seconds claims up to eight due rows with `FOR UPDATE SKIP LOCKED` using a partial
+index. It releases locks before generation and allows one more recovery attempt two
+minutes later. A conditional update lets only the first saved line broadcast. Missing
+lines survive restarts as pending work until these attempts are spent. Recaps remain
+best effort. Reconnection restores recent lines without advancing the delivery cursor.
 
 ### Match questions
 
 [questions.ts](server/questions.ts) reads one stored scorecard and its sequence.
-Delivery queries use the same innings and stop at that sequence. The server selects
+Identical in-flight questions share work only for the same match and sequence. At
+most 16 distinct questions run at once. The server discards the shared promise when
+it settles. Delivery queries use the same innings and stop at that sequence. The server selects
 facts for the topic and calculates statistics, including ties, before asking the model
 to write the answer. Unrecognized questions go to the model with no facts and a
 request for a refusal. If neither provider produces acceptable text the API returns 503.

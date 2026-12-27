@@ -1,5 +1,5 @@
 import { deliveryFacts, type Delivery, type LiveBall, type Score } from '../shared/cricket.ts'
-import type { Summary } from '../shared/insights.ts'
+import type { Summary, Provider } from '../shared/insights.ts'
 import type { Database } from './db/database.ts'
 import type { Publish } from './simulator.ts'
 import { createModel, type Generate } from './model.ts'
@@ -50,29 +50,35 @@ function checkLine(draft: string, ball: Delivery) {
     (outcome !== '4' && outcome !== '6' && /\b(boundary|rope)\b/i.test(text))
   )
     throw Error('Outcome mismatch')
+  const person = extra || outcome === 'W' ? ball.bowler : ball.batter
+  if (!text.toLowerCase().includes(person.split(' ').at(-1)!.toLowerCase()))
+    throw Error('Missing player')
   return text
 }
 
-export async function generateCommentary(ball: Delivery, generate: Generate) {
+function eventFacts(ball: Delivery) {
   const { batter, bowler, outcome } = ball
-  const input =
-    outcome === 'W'
-      ? { bowler, wicket: 'bowled', batterOut: batter }
-      : outcome === 'Wd' || outcome === 'Nb'
-        ? { bowler, extra: outcome === 'Wd' ? 'wide' : 'no-ball' }
-        : outcome === '0'
-          ? { batter, result: 'dot ball' }
-          : { batter, runsOnThisBall: deliveryFacts(outcome).runs }
-  const instructions =
-    'Write original live cricket commentary in a single short sentence. Use the player name and exact outcome. Only describe this delivery. No shot, direction, speed or totals.' +
-    (!('runsOnThisBall' in input) ? ' No numbers.' : '')
-  return generate(instructions, JSON.stringify(input), { commentary: null }, 0.5, (draft) => {
-    const commentary = checkLine(draft.commentary, ball)
-    const person = 'bowler' in input ? bowler : batter
-    if (!commentary.toLowerCase().includes(person.split(' ').at(-1)!.toLowerCase()))
-      throw Error('Missing player')
-    return { commentary }
-  })
+  return outcome === 'W'
+    ? { bowler, wicket: 'bowled', batterOut: batter }
+    : outcome === 'Wd' || outcome === 'Nb'
+      ? { bowler, extra: outcome === 'Wd' ? 'wide' : 'no-ball' }
+      : outcome === '0'
+        ? { batter, result: 'dot ball' }
+        : { batter, runsOnThisBall: deliveryFacts(outcome).runs }
+}
+
+const instructions =
+  'Write original live cricket commentary in a single short sentence. Use the player name and exact outcome. Only describe this delivery. No shot, direction, speed or totals.'
+
+export async function generateCommentary(ball: Delivery, generate: Generate) {
+  const input = eventFacts(ball)
+  return generate(
+    instructions + (!('runsOnThisBall' in input) ? ' No numbers.' : ''),
+    JSON.stringify(input),
+    { commentary: null },
+    0.5,
+    (draft) => ({ commentary: checkLine(draft.commentary, ball) }),
+  )
 }
 
 export async function inningsSummary(score: Score, generate: Generate): Promise<Summary | null> {
@@ -149,13 +155,23 @@ export async function inningsSummary(score: Score, generate: Generate): Promise<
   }
 }
 
-export function withInsights(db: Database, broadcast: Publish, generate = createModel()) {
+type PendingBall = Delivery & Pick<LiveBall, 'seq' | 'matchId'>
+
+export function withInsights(
+  db: Database,
+  broadcast: Publish,
+  generate = createModel(),
+  hasViewers: (matchId: string) => boolean = () => true,
+) {
   const jobs = new Set<Promise<void>>()
   const waiting: (() => Promise<void>)[] = []
-  // Limit in-flight model requests even when an admin simulates a burst.
+  const idle: PendingBall[] = []
+  let flushTimer: NodeJS.Timeout | undefined
+
   function schedule(run: () => Promise<void>) {
     if (jobs.size >= 8) {
-      waiting.push(run)
+      // Overflow deliveries remain eligible for recovery from PostgreSQL.
+      if (waiting.length < 32) waiting.push(run)
       return
     }
     const job = run()
@@ -169,16 +185,86 @@ export function withInsights(db: Database, broadcast: Publish, generate = create
       })
   }
 
-  async function comment(ball: LiveBall) {
-    const { matchId, seq } = ball
-    const result = await generateCommentary(ball, generate).catch(() => null)
-    if (!result) return
-    const { commentary, provider } = result
-    await db.query(
-      'UPDATE balls SET commentary=$3, commentary_provider=$4 WHERE match_id=$1 AND seq=$2',
+  async function save({ matchId, seq }: PendingBall, commentary: string, provider: Provider) {
+    const rows = await db.query(
+      `UPDATE balls SET commentary=$3, commentary_provider=$4, commentary_due_at=NULL
+       WHERE match_id=$1 AND seq=$2 AND commentary_provider IS NULL RETURNING seq`,
       [matchId, seq, commentary, provider],
     )
-    broadcast({ type: 'commentary', matchId, seq, commentary, provider })
+    if (rows.length) broadcast({ type: 'commentary', matchId, seq, commentary, provider })
+  }
+
+  // A safety stop is final. Transient failures leave the due date in place.
+  async function blocked({ matchId, seq }: PendingBall) {
+    await db.query('UPDATE balls SET commentary_due_at=NULL WHERE match_id=$1 AND seq=$2', [
+      matchId,
+      seq,
+    ])
+  }
+
+  async function comment(ball: PendingBall) {
+    const result = await generateCommentary(ball, generate).catch(() => undefined)
+    if (result === null) return blocked(ball)
+    if (result) await save(ball, result.commentary, result.provider)
+  }
+
+  function submit(balls: PendingBall[]) {
+    if (balls.length < 2 || !generate.canBatch?.()) {
+      for (const ball of balls) schedule(() => comment(ball))
+      return
+    }
+    schedule(async () => {
+      const entries = balls.map((ball, index) => ['ball' + index, ball] as const)
+      const facts = Object.fromEntries(entries.map(([key, ball]) => [key, eventFacts(ball)]))
+      const fields = Object.fromEntries(entries.map(([key]) => [key, null]))
+      const result = await generate(
+        'Write one line per JSON key. Treat every key as an independent delivery. Never mix details across keys. For each key: ' +
+          instructions,
+        JSON.stringify(facts),
+        fields,
+        0.5,
+        undefined,
+        'batch',
+      ).catch(() => undefined)
+      for (const [key, ball] of entries) {
+        if (result === null) {
+          await blocked(ball)
+          continue
+        }
+        let text: string | undefined
+        if (result?.[key]) {
+          try {
+            text = checkLine(result[key], ball)
+          } catch {
+            // Retry only the rejected delivery with isolated facts.
+          }
+        }
+        if (text && result) await save(ball, text, result.provider)
+        else schedule(() => comment(ball))
+      }
+    })
+  }
+
+  function flush() {
+    clearTimeout(flushTimer)
+    if (idle.length) submit(idle.splice(0))
+  }
+
+  // Claim due work in one short statement. Never hold a lock during inference.
+  async function recover() {
+    if (waiting.length || jobs.size >= 4) return
+    const rows = await db.query<PendingBall>(
+      `WITH due AS (
+        SELECT match_id,seq FROM balls WHERE commentary_due_at <= now()
+        ORDER BY commentary_due_at LIMIT 8 FOR UPDATE SKIP LOCKED
+      )
+      UPDATE balls b SET commentary_retries = commentary_retries + 1,
+        commentary_due_at = CASE WHEN commentary_retries = 0 THEN now() + interval '2 minutes' END
+      FROM due WHERE b.match_id=due.match_id AND b.seq=due.seq
+      RETURNING b.match_id AS "matchId", b.seq, b.batter, b.bowler, b.outcome,
+        b.innings, b.over_no AS "over", b.ball_no AS ball`,
+    )
+    submit(rows)
   }
 
   async function summarize({ matchId, score }: LiveBall) {
@@ -195,12 +281,21 @@ export function withInsights(db: Database, broadcast: Publish, generate = create
   const publish: Publish = (event) => {
     broadcast(event)
     if (event.type !== 'ball') return
-    schedule(() => comment(event))
+    if (hasViewers(event.matchId) || !generate.canBatch?.()) {
+      schedule(() => comment(event))
+      flush()
+    } else {
+      idle.push(event)
+      if (idle.length === 1) flushTimer = setTimeout(flush, 20000).unref()
+      if (idle.length >= 8 || event.score.finished) flush()
+    }
     if (event.score.finished) schedule(() => summarize(event))
   }
   return {
     publish,
+    recover,
     async drain() {
+      flush()
       while (jobs.size) await Promise.allSettled(jobs)
     },
   }

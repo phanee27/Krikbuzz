@@ -90,6 +90,10 @@ export function createHub(db: Database) {
   heartbeat.unref()
 
   return {
+    hasViewers(matchId: string) {
+      for (const listener of listeners.values()) if (listener.matchId === matchId) return true
+      return false
+    },
     attach(server: Server) {
       server.on('upgrade', async (request, socket, head) => {
         const url = URL.parse(request.url || '/', 'http://localhost')

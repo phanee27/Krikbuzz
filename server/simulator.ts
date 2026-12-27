@@ -63,8 +63,8 @@ export async function advance(db: Database, force = false, publish?: Publish) {
     const { delivery, score } = playBall(match.score, drawOutcome())
     const { innings, over, ball, batter, bowler, outcome } = delivery
     const [stored] = await tx.query<StoredBall>(
-      `INSERT INTO balls (match_id, seq, innings, over_no, ball_no, batter, bowler, outcome)
-       VALUES ('demo', $1, $2, $3, $4, $5, $6, $7) RETURNING ${ballFields}`,
+      `INSERT INTO balls (match_id, seq, innings, over_no, ball_no, batter, bowler, outcome, commentary_due_at)
+       VALUES ('demo', $1, $2, $3, $4, $5, $6, $7, clock_timestamp() + interval '45 seconds') RETURNING ${ballFields}`,
       [seq, innings, over, ball, batter, bowler, outcome],
     )
     await tx.query(

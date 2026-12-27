@@ -1,4 +1,4 @@
-import { createModel } from './model.ts'
+import { createModel, type Generate } from './model.ts'
 import { HttpError } from './auth.ts'
 
 export type Moderator = (text: string) => Promise<boolean>
@@ -17,7 +17,10 @@ function explicitAbuse(text: string) {
 }
 
 export function createModerator(env = process.env, request = fetch): Moderator {
-  const generate = createModel(env, request)
+  return moderatorFor(createModel(env, request))
+}
+
+export function moderatorFor(generate: Generate): Moderator {
   return async (text) => {
     if (explicitAbuse(text)) return false
     try {

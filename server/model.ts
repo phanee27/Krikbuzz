@@ -3,21 +3,53 @@ import type { Provider } from '../shared/insights.ts'
 // A null field is unrestricted prose. Only moderation uses an enum.
 type Fields = Record<string, readonly string[] | null>
 type Text = Record<string, string>
-export type Generate = (
+export type Generate = ((
   instructions: string,
   input: string,
   fields: Fields,
   temperature?: number,
   verify?: (draft: Text) => Text,
-) => Promise<(Text & { provider: Provider }) | null>
+  mode?: 'normal' | 'batch',
+) => Promise<(Text & { provider: Provider }) | null>) & { canBatch?: () => boolean }
 
 export function createModel(env = process.env, request = fetch): Generate {
   const key = env.GEMINI_API_KEY?.trim()
   const model = env.GEMINI_MODEL || 'gemini-3.1-flash-lite'
   const ollama = env.OLLAMA_URL || 'http://127.0.0.1:11439'
+  // All tasks in this server share one rolling minute and one UTC-day counter.
+  function limit(value: string | undefined, name: string) {
+    if (!value?.trim()) return Infinity
+    const n = Number(value)
+    if (!Number.isSafeInteger(n) || n < 0) throw Error('Invalid ' + name)
+    return n
+  }
+  const perMinute = limit(env.GEMINI_RPM, 'GEMINI_RPM')
+  const perDay = limit(env.GEMINI_DAILY_LIMIT, 'GEMINI_DAILY_LIMIT')
+  const recent: number[] = []
+  let day = 0
+  let requests = 0
   let retryAfter = 0
+  let localRetryAfter = 0
+  function available() {
+    const now = Date.now()
+    if (!key || env.AI_PROVIDER === 'ollama' || now < retryAfter) return false
+    const today = Math.floor(now / 86400000)
+    if (today !== day) {
+      requests = 0
+      day = today
+    }
+    while (recent.length && recent[0] <= now - 60000) recent.shift()
+    return requests < perDay && recent.length < perMinute
+  }
 
-  return async (instructions, input, fields, temperature = 0, verify) => {
+  const generate: Generate = async (
+    instructions,
+    input,
+    fields,
+    temperature = 0,
+    verify,
+    mode = 'normal',
+  ) => {
     const names = Object.keys(fields)
     const plain = names.length === 1 && fields[names[0]] === null
     const schema = {
@@ -36,6 +68,9 @@ export function createModel(env = process.env, request = fetch): Generate {
       const draft: Text = {}
       for (const name of names) {
         const value = data?.[name]
+        // Keep the rest of a batch when one field is missing. The worker
+        // validates each field independently before saving it.
+        if (mode === 'batch' && (typeof value !== 'string' || !value.trim())) continue
         if (
           typeof value !== 'string' ||
           !value.trim() ||
@@ -47,7 +82,9 @@ export function createModel(env = process.env, request = fetch): Generate {
       return { ...(verify ? verify(draft) : draft), provider }
     }
 
-    if (key && env.AI_PROVIDER !== 'ollama' && Date.now() >= retryAfter) {
+    if (key && available()) {
+      requests++
+      if (perMinute !== Infinity) recent.push(Date.now())
       try {
         const response = await request(
           'https://generativelanguage.googleapis.com/v1beta/models/' +
@@ -69,7 +106,13 @@ export function createModel(env = process.env, request = fetch): Generate {
           },
         )
         if (!response.ok) {
-          if (response.status === 429) retryAfter = Date.now() + 60000
+          if (response.status === 429) {
+            const hint = response.headers.get('retry-after')
+            const now = Date.now()
+            const until =
+              hint && /^\d+$/.test(hint) ? now + Number(hint) * 1000 : Date.parse(hint || '')
+            retryAfter = Math.max(retryAfter, now + 60000, Number.isFinite(until) ? until : 0)
+          }
           throw Error('Gemini unavailable')
         }
         const data = await response.json()
@@ -82,10 +125,14 @@ export function createModel(env = process.env, request = fetch): Generate {
         if (candidate?.finishReason !== 'STOP') throw Error('Incomplete response')
         return parse(candidate.content.parts.at(-1).text, 'Gemini')
       } catch {
-        // Timeout, quota failure or ungrounded draft. Never log user input or credentials.
+        // A failed batch must not trigger eight more immediate Gemini requests.
+        if (mode === 'batch') retryAfter = Math.max(retryAfter, Date.now() + 10000)
+        // Never log user input or credentials.
       }
     }
 
+    // A grouped Gemini request is split back into individual jobs by the worker.
+    if (mode === 'batch' || Date.now() < localRetryAfter) throw Error('Provider unavailable')
     const signal = AbortSignal.timeout(8000)
     async function local(system: string, content: string, structured: boolean, heat: number) {
       const response = await request(new URL('/api/chat', ollama), {
@@ -102,6 +149,9 @@ export function createModel(env = process.env, request = fetch): Generate {
             { role: 'user', content },
           ],
         }),
+      }).catch((error) => {
+        localRetryAfter = Date.now() + 10000
+        throw error
       })
       if (!response.ok) throw Error('Ollama unavailable')
       const data = await response.json()
@@ -143,4 +193,6 @@ export function createModel(env = process.env, request = fetch): Generate {
       return parse(retry, 'Ollama')
     }
   }
+  generate.canBatch = available
+  return generate
 }

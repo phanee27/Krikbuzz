@@ -185,9 +185,10 @@ The server checks generated figures against the scorecard. If neither provider r
 acceptable text, the score and delivery records keep updating, the missing commentary
 or recap stays absent, and questions return HTTP 503 with a retry message. On reconnect,
 `GET /api/matches/demo/insights` restores recent commentary and the latest recap.
-The demo runs even without viewers. One delivery every 2.5 seconds means up to 34,560
-commentary jobs per day. Retries can add requests. Check your Gemini quota or use
-`AI_PROVIDER=ollama` for long local sessions.
+The demo runs even without viewers. At the normal pace it generates 34,560 deliveries
+per day. While nobody is connected, Gemini can handle up to eight deliveries per request.
+With live viewers, each delivery gets its own request. Recaps, questions, moderation
+and retries also consume quota. See Step 10 to cap usage.
 
 ## Step 9 · Install, offline mode, voice and wicket alerts
 
@@ -225,6 +226,37 @@ With hosted PostgreSQL, generate a stable key pair once using
 the host's secrets. Never commit the private key. The hosted app disables alerts if
 keys are absent. The [web-push library](https://github.com/web-push-libs/web-push)
 handles payload encryption and signing.
+
+## Step 10 · Production settings and reliability
+
+Use one continuously running Node.js web process with HTTPS, WebSocket upgrades at
+`/ws` and persistent PostgreSQL. Set the build command to `npm ci --include=dev && npm run build`,
+the start command to `npm run start:hosted` and the health path to `/api/health`.
+The hosted command reads the host environment directly, binds to `0.0.0.0` by default,
+uses the supplied `PORT` and sets Secure cookies. For a local production preview use
+`npm run build && npm start` instead.
+
+| Host setting | Configuration |
+| --- | --- |
+| `DATABASE_URL` | Required. Use the TLS connection URL from the PostgreSQL host. |
+| `AI_PROVIDER`, `GEMINI_API_KEY` | Use `auto` and the server-side key for Gemini. |
+| `OLLAMA_URL`, `OLLAMA_MODEL` | For fallback, use a private endpoint reachable from the host. For local-model-only hosting, set `AI_PROVIDER=ollama` and supply the endpoint. |
+| `GEMINI_RPM`, `GEMINI_DAILY_LIMIT` | Optional maximum calls per rolling minute and UTC day. Empty leaves the corresponding cap disabled. Zero routes calls to Ollama. |
+| `TRUST_PROXY_HOPS` | Defaults to 0. Set to 1 only behind exactly one trusted proxy that sets the client IP and prevents direct access. Use the actual fixed proxy count on other hosts. |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | See Step 9 for hosted push notifications. |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Optional private credentials for first-time admin provisioning. |
+
+The caps are shared across AI tasks in one process and reset on restart. Configure
+provider-side spending limits separately. On HTTP 429 the server pauses Gemini for at
+least a minute and respects a longer Retry-After. Ollama needs a running model to
+handle requests during the pause. When both providers are unavailable, the server
+keeps scoring and can retry missing commentary twice. A safety block ends generation.
+
+Per client IP, signup allows 12 attempts per minute, login allows 15 failed attempts,
+and questions and manual deliveries each allow 30 requests. A limit returns HTTP 429
+with Retry-After. The separate chat limit remains five accepted messages per fan per
+match in ten seconds. The public health check tests database access. Verify AI output,
+sign-in and WebSocket replay separately on the live URL.
 
 ## Verify changes
 
@@ -268,3 +300,4 @@ Multi-server broadcasting is pending.
 - Step 7. Codex assisted with match chat, rate limiting, Gemini and Ollama moderation, and chat tests.
 - Step 8. Codex assisted with model-written commentary, scorecard retrieval, statistical checks, innings summaries and provider failure tests.
 - Step 9. Codex assisted with offline scorecard storage, service worker caching, Web Push, voice controls, browser tests and documentation.
+- Step 10. Codex assisted with idle commentary batching, quota controls, persistent retries, request limits, hosted startup and production tests.

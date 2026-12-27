@@ -7,9 +7,12 @@ import { provisionAdmin } from './auth.ts'
 import { startSimulator } from './simulator.ts'
 import { withInsights } from './insights.ts'
 import { createHub } from './hub.ts'
+import { runtime, maintenance } from './runtime.ts'
+import { createModel } from './model.ts'
 
-const host = process.env.HOST || '127.0.0.1'
-const port = Number(process.env.PORT || 3000)
+const { host, port, proxyHops, production, hosted } = runtime(process.env, process.argv)
+if (hosted) process.env.COOKIE_SECURE = 'true'
+const generate = createModel()
 const db = await openDatabase(process.env.DATABASE_URL, process.env.PGLITE_DIR)
 await provisionAdmin(db, process.env.ADMIN_EMAIL, process.env.ADMIN_PASSWORD)
 console.log(
@@ -17,16 +20,21 @@ console.log(
 )
 const hub = createHub(db)
 const alerts = createAlerts(db, await pushKeys())
-const insights = withInsights(db, (event) => {
-  hub.publish(event)
-  alerts.notify(event)
-})
-const app = createApp(db, insights.publish, { alerts })
+const insights = withInsights(
+  db,
+  (event) => {
+    hub.publish(event)
+    alerts.notify(event)
+  },
+  generate,
+  hub.hasViewers,
+)
+const app = createApp(db, insights.publish, { alerts, generate, proxyHops, production })
 const server = createServer(app)
 hub.attach(server)
 let closeVite: (() => Promise<void>) | undefined
 
-if (process.argv.includes('--production')) {
+if (production) {
   app.use(express.static('dist'))
 } else {
   // Vite shares the HTTP server with Express, including hot reload during development.
@@ -39,15 +47,17 @@ if (process.argv.includes('--production')) {
   closeVite = () => vite.close()
 }
 
+let stopMaintenance: (() => Promise<void>) | undefined
 let stopSimulator: (() => Promise<void>) | undefined
 server.listen(port, host, () => {
+  stopMaintenance = maintenance(db, insights.recover)
   stopSimulator = startSimulator(db, insights.publish)
   console.log(`Krikbuzz Live is running at http://${host}:${port}`)
 })
 
 async function shutdown() {
   const stopped = new Promise<void>((resolve) => server.close(() => resolve()))
-  await stopSimulator?.()
+  await Promise.all([stopSimulator?.(), stopMaintenance?.()])
   hub.close()
   await closeVite?.()
   await stopped

@@ -21,6 +21,10 @@ export function AskMatch({ connected, chasing }: { connected: boolean; chasing: 
         body: JSON.stringify({ question }),
         signal: AbortSignal.timeout(16000),
       })
+      if (response.status === 429) {
+        setError('Too many questions. Please try again in a minute.')
+        return
+      }
       if (response.status === 503) {
         setError('No verified AI response is available right now. Please retry.')
         return

@@ -1,12 +1,13 @@
+import { rateLimit } from 'express-rate-limit'
 import express, { type ErrorRequestHandler } from 'express'
 import type { Database } from './db/database.ts'
 import { authRoutes, HttpError, requireAdmin } from './auth.ts'
 import { matchRoutes } from './matches.ts'
 import { insightRoutes } from './questions.ts'
-import type { Generate } from './model.ts'
+import { createModel, type Generate } from './model.ts'
 import type { createAlerts } from './alerts.ts'
 import { chatRoutes } from './chat.ts'
-import { createModerator, type Moderator } from './moderation.ts'
+import { moderatorFor, type Moderator } from './moderation.ts'
 import type { Publish } from './simulator.ts'
 
 // Keep the API independent of the port and the frontend so tests can start it in isolation.
@@ -14,10 +15,14 @@ export function createApp(
   db: Database,
   publish?: Publish,
   {
-    moderate = createModerator(),
-    generate,
+    generate = createModel(),
+    moderate = moderatorFor(generate),
+    proxyHops = 0,
+    production = false,
     alerts,
   }: {
+    proxyHops?: number
+    production?: boolean
     moderate?: Moderator
     generate?: Generate
     alerts?: ReturnType<typeof createAlerts>
@@ -25,6 +30,31 @@ export function createApp(
 ) {
   const app = express()
   app.disable('x-powered-by')
+  if (proxyHops) app.set('trust proxy', proxyHops)
+  app.use((_req, res, next) => {
+    res.set('X-Content-Type-Options', 'nosniff')
+    res.set('Referrer-Policy', 'same-origin')
+    res.set('X-Frame-Options', 'DENY')
+    if (production)
+      res.set(
+        'Content-Security-Policy',
+        "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'self'; img-src 'self' data:",
+      )
+    next()
+  })
+  const limit = (count: number, skipSuccessfulRequests = false) =>
+    rateLimit({
+      windowMs: 60000,
+      limit: count,
+      skipSuccessfulRequests,
+      legacyHeaders: false,
+      standardHeaders: 'draft-7',
+      message: { error: 'Too many requests. Please try again in a minute.' },
+    })
+  app.post('/api/auth/signup', limit(12))
+  app.post('/api/auth/login', limit(15, true))
+  app.post('/api/matches/:id/ask', limit(30))
+  app.post('/api/matches/:id/simulate', limit(30))
   app.use('/api', express.json({ limit: '16kb' }))
   app.use('/api/auth', authRoutes(db))
   app.use('/api/matches', matchRoutes(db, publish))
